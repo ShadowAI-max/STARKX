@@ -366,8 +366,14 @@ class IndependentGoldDataClient:
             last_dt = last_dt.replace(tzinfo=timezone.utc)
         now = _utc_now()
         age_seconds = (now - last_dt.astimezone(timezone.utc)).total_seconds()
+        if age_seconds < -60:
+            # A candle materially ahead of the local UTC clock is invalid data.
+            # Never clamp a future timestamp to age=0 and label it FRESH.
+            raise IndependentDataError(
+                f"Future candle timestamp detected for {tf}: {last_dt.astimezone(timezone.utc).isoformat()}."
+            )
         if age_seconds < 0:
-            # Clock skew / source anomaly. Do not present as normal.
+            # Allow only a small clock-skew tolerance (<= 60 seconds).
             age_seconds = 0.0
         max_age = int(self.settings.max_age_seconds.get(tf, DEFAULT_MAX_AGE_SECONDS.get(tf, 3600)))
         is_stale = age_seconds > max_age
