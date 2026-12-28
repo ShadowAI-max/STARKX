@@ -72,7 +72,7 @@ class TestIndependentGoldDataClient:
 
         assert isinstance(df, pd.DataFrame)
         assert list(df.columns) == ["open", "high", "low", "close", "volume"]
-        assert len(df) == 80
+        assert len(df) == 79
         assert df.index.tz is not None
         assert meta["status"] == "OK"
         assert meta["data_quality_status"] == "FRESH"
@@ -81,7 +81,25 @@ class TestIndependentGoldDataClient:
         assert meta["timeframe"] == "H1"
         assert meta["is_live_source"] is False
         assert "limitations" in meta
-        assert meta["bars_received"] == 80
+        assert meta["bars_received"] == 79
+
+    def test_get_rates_excludes_current_unfinished_candle(self, monkeypatch):
+        from intelligence import independent_gold_data
+
+        fixed_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = int(fixed_now.timestamp())
+        monkeypatch.setattr(independent_gold_data, "_utc_now", lambda: fixed_now)
+        ts = list(range(now - 3600 * 60, now + 1, 3600))
+        closes = [2000 + i for i in range(len(ts))]
+        client = FakeClient(_payload(ts, closes))
+
+        result = client.get_rates(timeframe="H1", bars=60)
+
+        assert len(result["df"]) == 60
+        assert result["df"].index[-1].to_pydatetime() == datetime.fromtimestamp(
+            now - 3600, tz=timezone.utc
+        )
+        assert result["metadata"]["bars_received"] == 60
 
     def test_skips_missing_ohlc_rows_without_fabrication(self):
         now = int(datetime.now(timezone.utc).timestamp())
