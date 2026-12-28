@@ -108,6 +108,14 @@ class TestIndependentGoldDataClient:
         assert meta["age_seconds"] > meta["max_age_seconds"]
         assert meta["status"] == "OK"
         assert meta["data_quality_status"] == "STALE"
+
+    def test_materially_future_dated_candles_are_rejected(self):
+        future = int(datetime.now(timezone.utc).timestamp()) + 3600
+        ts = list(range(future - 3600 * 69, future + 1, 3600))
+        closes = [2000 + i for i in range(len(ts))]
+        client = FakeClient(_payload(ts, closes))
+        with pytest.raises(IndependentDataError, match="Future candle timestamp"):
+            client.get_rates(timeframe="H1", bars=70)
     def test_unsupported_timeframe_raises(self):
         client = FakeClient(_payload([1, 2], [1, 2]))
         with pytest.raises(IndependentDataError):
