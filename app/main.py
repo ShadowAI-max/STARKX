@@ -456,9 +456,7 @@ def render_report(report: dict, selected_mode: str) -> None:
 
     st.subheader("Multi-timeframe consensus")
     st.write(
-        f"Overall bias: **{consensus.get('overall_bias', 'N/A')}** | "
-        f"Agreement: **{consensus.get('agreement_percent', 'N/A')}%** | "
-        f"Checked: **{consensus.get('timeframes_checked', consensus.get('checked', 'N/A'))}**"
+        f"Timeframes analyzed: **{consensus.get('timeframes_checked', consensus.get('checked', 'N/A'))}**"
     )
     tf_reports = report.get("timeframe_reports", {})
     if tf_reports:
@@ -467,9 +465,6 @@ def render_report(report: dict, selected_mode: str) -> None:
             rows.append({
                 "timeframe": tf,
                 "status": r.get("status"),
-                "bias": r.get("bias"),
-                "bullish": r.get("bullish"),
-                "bearish": r.get("bearish"),
                 "rsi": r.get("rsi"),
                 "close": r.get("close"),
             })
