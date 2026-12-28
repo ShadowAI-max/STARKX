@@ -320,7 +320,7 @@ def render_report(report: dict, selected_mode: str) -> None:
     c2.metric(report.get("display_connection_label", "Connection"), report.get("display_connection_value", "N/A"))
     c3.metric("Symbol", report.get("symbol", settings_for_run["symbol"]))
     c4.metric("Last Price", _fmt_price(report.get("display_price")))
-    c5.metric("Confidence", f"{confidence.get('score', 'N/A')} ({confidence.get('label', 'N/A')})")
+    c5.metric("Timeframes", str(len(report.get("timeframe_reports", {}))))
     stale = report.get("display_is_stale")
     quality = report.get("display_data_quality_status") or ("STALE" if stale is True else ("FRESH" if stale is False else "UNKNOWN"))
     c6.metric("Data quality", quality)
