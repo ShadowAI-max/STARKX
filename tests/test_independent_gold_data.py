@@ -1,0 +1,244 @@
+import json
+from datetime import datetime, timezone
+import urllib.error
+import urllib.request
+
+import pandas as pd
+import pytest
+
+from intelligence.independent_gold_data import (
+    IndependentGoldDataClient,
+    IndependentGoldDataSettings,
+    IndependentDataError,
+    RateLimitDataError,
+    TemporaryDataError,
+)
+
+
+def _payload(ts, closes, symbol="GC=F"):
+    # build minimal yahoo chart payload
+    n = len(ts)
+    opens = [c - 1 for c in closes]
+    highs = [c + 2 for c in closes]
+    lows = [c - 2 for c in closes]
+    vols = [100 for _ in closes]
+    return {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "symbol": symbol,
+                        "currency": "USD",
+                        "exchangeName": "CMX",
+                        "instrumentType": "FUTURE",
+                        "regularMarketPrice": closes[-1],
+                        "regularMarketTime": ts[-1],
+                    },
+                    "timestamp": ts,
+                    "indicators": {
+                        "quote": [
+                            {"open": opens, "high": highs, "low": lows, "close": closes, "volume": vols}
+                        ]
+                    },
+                }
+            ],
+            "error": None,
+        }
+    }
+
+
+class FakeClient(IndependentGoldDataClient):
+    def __init__(self, payload, **kwargs):
+        super().__init__(settings=IndependentGoldDataSettings(max_retries=0, **kwargs))
+        self._payload = payload
+        self.calls = []
+
+    def _fetch_json(self, url):
+        self.calls.append(url)
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class TestIndependentGoldDataClient:
+    def test_get_rates_parses_valid_payload(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        ts = list(range(now - 3600 * 79, now + 1, 3600))
+        closes = [2000 + i * 0.5 for i in range(len(ts))]
+        client = FakeClient(_payload(ts, closes), symbol="GC=F", display_symbol="XAUUSD")
+        res = client.get_rates(timeframe="H1", bars=80)
+        df = res["df"]
+        meta = res["metadata"]
+
+        assert isinstance(df, pd.DataFrame)
+        assert list(df.columns) == ["open", "high", "low", "close", "volume"]
+        assert len(df) == 80
+        assert df.index.tz is not None
+        assert meta["status"] == "OK"
+        assert meta["data_quality_status"] == "FRESH"
+        assert meta["source_symbol"] == "GC=F"
+        assert meta["display_symbol"] == "XAUUSD"
+        assert meta["timeframe"] == "H1"
+        assert meta["is_live_source"] is False
+        assert "limitations" in meta
+        assert meta["bars_received"] == 80
+
+    def test_skips_missing_ohlc_rows_without_fabrication(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        ts = list(range(now - 3600 * 70, now, 3600))[:70]
+        closes = [2000 + i for i in range(len(ts))]
+        payload = _payload(ts, closes)
+        # inject missing close and invalid high<low
+        payload["chart"]["result"][0]["indicators"]["quote"][0]["close"][10] = None
+        payload["chart"]["result"][0]["indicators"]["quote"][0]["high"][11] = 1
+        payload["chart"]["result"][0]["indicators"]["quote"][0]["low"][11] = 5
+        client = FakeClient(payload)
+        df = client.get_rates(timeframe="H1", bars=70)["df"]
+        # two bad rows removed
+        assert len(df) == 68
+        assert df["close"].isna().sum() == 0
+
+    def test_stale_data_is_flagged(self):
+        old = int(datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp())
+        ts = list(range(old, old + 3600 * 70, 3600))
+        closes = [1500 + i for i in range(len(ts))]
+        client = FakeClient(_payload(ts, closes))
+        meta = client.get_rates(timeframe="H1", bars=70)["metadata"]
+        assert meta["is_stale"] is True
+        assert meta["age_seconds"] > meta["max_age_seconds"]
+        assert meta["status"] == "OK"
+        assert meta["data_quality_status"] == "STALE"
+    def test_unsupported_timeframe_raises(self):
+        client = FakeClient(_payload([1, 2], [1, 2]))
+        with pytest.raises(IndependentDataError):
+            client.get_rates(timeframe="M5")
+
+    def test_no_valid_candles_raises(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        ts = [now - 3600, now]
+        payload = _payload(ts, [2000.0, 2001.0])
+        payload["chart"]["result"][0]["indicators"]["quote"][0]["close"] = [None, None]
+        client = FakeClient(payload)
+        with pytest.raises(IndependentDataError):
+            client.get_rates(timeframe="H1", bars=60)
+
+    def test_latest_price_uses_last_close_only(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        ts = list(range(now - 3600 * 80, now - 3600 * 80 + 3600 * 80, 3600))
+        closes = [3000 + i for i in range(len(ts))]
+        client = FakeClient(_payload(ts, closes), display_symbol="XAUUSD")
+        lp = client.get_latest_price(timeframe="H1")
+        assert lp["price"] == float(closes[-1])
+        assert lp["price_basis"] == "last_candle_close"
+        assert lp["is_live_source"] is False
+        assert lp["symbol"] == "XAUUSD"
+
+    def test_source_error_raises(self):
+        payload = {"chart": {"result": None, "error": {"code": "Bad", "description": "fail"}}}
+        client = FakeClient(payload)
+        with pytest.raises(IndependentDataError) as e:
+            client.get_rates(timeframe="H1")
+        assert "fail" in str(e.value).lower() or "bad" in str(e.value).lower()
+
+    def test_status_reports_error_without_crash(self):
+        client = FakeClient(RuntimeError("network down"))
+        status = client.get_status()
+        assert status["ok"] is False
+        assert "network down" in status["error"]
+
+    def test_multi_timeframe_partial_failure(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        ts = list(range(now - 3600 * 120, now - 3600 * 120 + 3600 * 90, 3600))
+        closes = [2000 + i for i in range(len(ts))]
+        good = _payload(ts, closes)
+
+        class Partial(FakeClient):
+            def get_rates(self, symbol=None, timeframe="H1", bars=None):
+                if timeframe == "H4":
+                    raise IndependentDataError("h4 down")
+                return super().get_rates(symbol=symbol, timeframe=timeframe, bars=bars)
+
+        client = Partial(good)
+        res = client.get_rates_multi(timeframes=["H1", "H4"], bars=90)
+        assert res["ok"] is True
+        assert "H1" in res["data"]
+        assert "H4" in res["errors"]
+
+
+class FakeHttpError(urllib.error.HTTPError):
+    def __init__(self, code, body=b""):
+        super().__init__(url="http://x", code=code, msg="err", hdrs=None, fp=None)
+        self._body = body
+    def read(self):
+        return self._body
+
+
+def test_http_429_maps_to_rate_limit_error(monkeypatch):
+    client = IndependentGoldDataClient(IndependentGoldDataSettings(max_retries=0))
+
+    def raise_429(*args, **kwargs):
+        raise FakeHttpError(429, b"Too Many Requests")
+
+    monkeypatch.setattr(urllib.request, "urlopen", raise_429)
+    with pytest.raises(RateLimitDataError):
+        client.get_rates(timeframe="H1", bars=60)
+
+
+def test_http_503_maps_to_temporary_error(monkeypatch):
+    client = IndependentGoldDataClient(IndependentGoldDataSettings(max_retries=0))
+
+    def raise_503(*args, **kwargs):
+        raise FakeHttpError(503, b"Service Unavailable")
+
+    monkeypatch.setattr(urllib.request, "urlopen", raise_503)
+    with pytest.raises(TemporaryDataError):
+        client.get_rates(timeframe="H1", bars=60)
+
+
+def test_rejects_candles_with_inconsistent_ohlc():
+    now = int(datetime.now(timezone.utc).timestamp())
+    ts = [now - 7200, now - 3600, now]
+    payload = _payload(ts, [2000.0, 2001.0, 2002.0])
+
+    quote = payload["chart"]["result"][0]["indicators"]["quote"][0]
+
+    # Candle 2: high is below its open.
+    quote["high"][1] = quote["open"][1] - 0.5
+
+    # Candle 3: low is above its close.
+    quote["low"][2] = quote["close"][2] + 0.5
+
+    client = FakeClient(payload)
+    df = client._parse_chart_payload(payload, "H1")
+
+    assert len(df) == 1
+    assert float(df.iloc[0]["close"]) == 2000.0
+
+
+def test_missing_volume_is_not_fabricated_as_zero():
+    now = int(datetime.now(timezone.utc).timestamp())
+    ts = [now - 7200, now - 3600, now]
+    payload = _payload(ts, [2000.0, 2001.0, 2002.0])
+
+    quote = payload["chart"]["result"][0]["indicators"]["quote"][0]
+    quote["volume"][1] = None
+
+    client = FakeClient(payload)
+    df = client._parse_chart_payload(payload, "H1")
+
+    assert pd.isna(df.iloc[1]["volume"])
+
+
+def test_negative_volume_is_rejected():
+    now = int(datetime.now(timezone.utc).timestamp())
+    ts = [now - 7200, now - 3600, now]
+    payload = _payload(ts, [2000.0, 2001.0, 2002.0])
+
+    quote = payload["chart"]["result"][0]["indicators"]["quote"][0]
+    quote["volume"][1] = -100
+
+    client = FakeClient(payload)
+    df = client._parse_chart_payload(payload, "H1")
+
+    assert len(df) == 2
+    assert (df["volume"].dropna() >= 0).all()
