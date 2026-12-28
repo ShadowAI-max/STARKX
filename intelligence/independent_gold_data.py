@@ -350,13 +350,33 @@ class IndependentGoldDataClient:
         url = _build_url(sym, mapped["interval"], mapped["range"])
         payload = self._fetch_json(url)
         df = self._parse_chart_payload(payload, tf)
-        if len(df) > count:
-            df = df.tail(count).copy()
+        now = _utc_now()
+
+        # Yahoo timestamps identify candle start times. Reject materially
+        # future-dated source data before removing any still-forming candle.
+        newest_dt = df.index[-1].to_pydatetime()
+        if newest_dt.tzinfo is None:
+            newest_dt = newest_dt.replace(tzinfo=timezone.utc)
+        newest_age = (now - newest_dt.astimezone(timezone.utc)).total_seconds()
+        if newest_age < -60:
+            raise IndependentDataError(
+                f"Future candle timestamp detected for {tf}: {newest_dt.astimezone(timezone.utc).isoformat()}."
+            )
+
+        # Only expose fully closed candles to downstream indicators. The
+        # interval duration is applied conservatively to the candle start
+        # timestamp; this may delay a daily candle becoming available, but
+        # prevents a partial candle from changing an analysis after display.
+        interval_seconds = {"M15": 15 * 60, "H1": 60 * 60, "H4": 4 * 60 * 60, "D1": 24 * 60 * 60}[tf]
+        closed_mask = (df.index + pd.to_timedelta(interval_seconds, unit="s")) <= pd.Timestamp(now)
+        df = df.loc[closed_mask].copy()
 
         if len(df) < 60:
             raise IndependentDataError(
-                f"Insufficient candles returned for {tf}: got {len(df)}, need >= 60."
+                f"Insufficient completed candles returned for {tf}: got {len(df)}, need >= 60."
             )
+        if len(df) > count:
+            df = df.tail(count).copy()
 
         last_ts = df.index[-1]
         if not isinstance(last_ts, pd.Timestamp):
@@ -364,16 +384,13 @@ class IndependentGoldDataClient:
         last_dt = last_ts.to_pydatetime()
         if last_dt.tzinfo is None:
             last_dt = last_dt.replace(tzinfo=timezone.utc)
-        now = _utc_now()
         age_seconds = (now - last_dt.astimezone(timezone.utc)).total_seconds()
         if age_seconds < -60:
-            # A candle materially ahead of the local UTC clock is invalid data.
-            # Never clamp a future timestamp to age=0 and label it FRESH.
+            # Allow only a small clock-skew tolerance (<= 60 seconds).
             raise IndependentDataError(
-                f"Future candle timestamp detected for {tf}: {last_dt.astimezone(timezone.utc).isoformat()}."
+                f"Future completed-candle timestamp detected for {tf}: {last_dt.astimezone(timezone.utc).isoformat()}."
             )
         if age_seconds < 0:
-            # Allow only a small clock-skew tolerance (<= 60 seconds).
             age_seconds = 0.0
         max_age = int(self.settings.max_age_seconds.get(tf, DEFAULT_MAX_AGE_SECONDS.get(tf, 3600)))
         is_stale = age_seconds > max_age
