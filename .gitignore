@@ -1,5 +1,19 @@
-
-# Python cache
+# Python
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+.streamlit/credentials.toml
+
+# Local data and editor files
+*.db
+*.sqlite
+*.sqlite3
+.DS_Store
