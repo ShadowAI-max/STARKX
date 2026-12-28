@@ -310,11 +310,9 @@ def _fmt_price(v):
 def render_report(report: dict, selected_mode: str) -> None:
     report = normalize_report_for_display(report, selected_mode)
     status = report.get("status")
-    signal = (report.get("signal") or {}).get("signal", "N/A")
-    confidence = report.get("confidence") or {}
-    trade_plan = report.get("trade_plan") or {}
     consensus = report.get("consensus") or {}
     structure = report.get("structure") or {}
+    market_context = structure.get("trend", "N/A")
     sr = report.get("support_resistance") or {}
 
     c1, c2, c3, c4, c5, c6 = st.columns(6)
@@ -414,53 +412,38 @@ def render_report(report: dict, selected_mode: str) -> None:
             for w in report.get("warnings", []):
                 st.write(f"- {w}")
         with st.expander("Raw report"):
-            st.json({k: v for k, v in report.items() if k != "chart"})
+            st.json({k: v for k, v in report.items() if k not in {"chart", "signal", "trade_plan", "confidence"}})
         return
 
-    color = _signal_color(signal)
-    st.markdown(
-        f"<h2 style='margin-bottom:0'>Signal: <span style='color:{color}'>{signal}</span> <span style='font-size:0.7em;color:#a0a7b4'>(Research-only / Hypothetical)</span></h2>",
-        unsafe_allow_html=True,
-    )
+    st.markdown("### Educational Market Context")
+    st.metric("Observed structure trend", market_context)
     st.markdown(
         f"<div class='small-note'>Primary timeframe: {report.get('primary_timeframe')} | Price basis: {report.get('price_source')} | Timestamp: {report.get('timestamp') or report.get('analyzed_at')}</div>",
         unsafe_allow_html=True,
     )
 
-    st.subheader("Hypothetical Trade Plan (No Execution)")
-    p1, p2, p3, p4, p5 = st.columns(5)
-    p1.metric("Entry", _fmt_price(trade_plan.get('entry_price')))
-    p2.metric("Stop Loss", _fmt_price(trade_plan.get('stop_loss')))
-    p3.metric("Take Profit 1", _fmt_price(trade_plan.get('take_profit')))
-    p4.metric("Take Profit 2", _fmt_price(trade_plan.get('take_profit_2')))
-    p5.metric("R:R (TP1/TP2)", f"{trade_plan.get('risk_reward_1', 'N/A')} / {trade_plan.get('risk_reward_2', 'N/A')}")
-    st.write(f"Entry type: **{trade_plan.get('entry_type', 'N/A')}** | Basis: {trade_plan.get('basis', 'N/A')}")
-    for note in trade_plan.get("notes", []):
-        st.write(f"- {note}")
-    st.caption("Levels are hypothetical research outputs derived from observed data. They are not trade instructions.")
+    st.caption(
+        "This dashboard presents market observations for learning. "
+        "It does not generate entries, stop-losses, profit targets, or trade instructions."
+    )
 
     left, right = st.columns(2)
     with left:
-        st.subheader("Why this signal (evidence)")
-        for reason in (report.get("signal") or {}).get("reasons", []):
-            st.write(f"- {reason}")
-        conflicts = (report.get("signal") or {}).get("conflicts", [])
-        if conflicts:
-            st.warning("Conflicts detected:")
-            for c in conflicts:
-                st.write(f"- {c}")
+        st.subheader("Observed indicator context")
         snap = (report.get("signal") or {}).get("snapshot", {})
         if snap:
             with st.expander("Indicator snapshot (observed/derived)"):
                 st.json(snap)
+        else:
+            st.info("Indicator snapshot unavailable.")
     with right:
-        st.subheader("Confidence & risk")
-        st.write(f"Confidence: **{confidence.get('score')} / 100 ({confidence.get('label')})**")
-        for r in confidence.get("reasons", []):
-            st.write(f"- {r}")
-        st.markdown("**Risk warnings**")
-        for w in (report.get("signal") or {}).get("risk_warnings", []):
-            st.write(f"- {w}")
+        st.subheader("Interpretation")
+        st.write(
+            "Indicators and structure labels summarize historical observations. "
+            "They do not predict outcomes or establish a suitable financial action."
+        )
+        for warning in report.get("warnings", []):
+            st.write(f"- {warning}")
 
     st.subheader("Market structure & levels")
     s1, s2, s3, s4 = st.columns(4)
@@ -523,7 +506,7 @@ def render_report(report: dict, selected_mode: str) -> None:
     with st.expander("Raw analysis report"):
         st.json({k: v for k, v in report.items() if k != "chart"})
 
-    st.info("Signals are analysis-only and hypothetical. No orders are executed. Historical backtests and paper trading are separate.")
+    st.info("Educational market research only. No buy/sell calls, trade plans, order execution, or profit claims are provided.")
 
 
 # --- Main area ---
@@ -575,7 +558,7 @@ else:
         """
 **Live Market Analysis (implemented):**
 - Manual refresh + optional auto-refresh (default 30s, configurable)
-- Freshness/safety gate blocks stale/invalid/insufficient data from producing fresh BUY/SELL signals
+- Freshness/safety gate blocks stale, invalid, or insufficient data from being presented as current market context
 - Preserves last successful report when refresh fails (marked stale)
 - No duplicate chart fetch (uses candles from analysis report)
 - No execution, no fabricated values
