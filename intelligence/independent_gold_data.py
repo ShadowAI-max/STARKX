@@ -347,6 +347,88 @@ class IndependentGoldDataClient:
         out = {k: meta.get(k) for k in keys if k in meta}
         return out
 
+    def get_chart_rates(self, timeframe: str = "M5", bars: Optional[int] = None) -> Dict[str, Any]:
+        """Fetch chart-only M5/M10 candles without adding them to analysis timeframes.
+
+        Yahoo provides 5-minute candles. M10 is aggregated from pairs of fully
+        completed M5 candles; incomplete pairs are discarded. This method is
+        deliberately separate from get_rates() so chart intervals cannot enter
+        the multi-timeframe analyst or its derived outputs.
+        """
+        tf = (timeframe or "").strip().upper()
+        if tf not in {"M5", "M10"}:
+            raise IndependentDataError("Chart-only timeframe must be M5 or M10.")
+
+        count = int(bars or self.settings.bars)
+        if count < 1:
+            raise IndependentDataError("bars must be >= 1 for chart display.")
+
+        # Yahoo's 5-minute interval is available for a limited recent history.
+        mapped = {"interval": "5m", "range": "60d"}
+        url = _build_url(self.settings.source_symbol, mapped["interval"], mapped["range"])
+        payload = self._fetch_json(url)
+        df = self._parse_chart_payload(payload, "M5")
+        now = _utc_now()
+
+        newest_dt = df.index[-1].to_pydatetime()
+        if newest_dt.tzinfo is None:
+            newest_dt = newest_dt.replace(tzinfo=timezone.utc)
+        if (now - newest_dt.astimezone(timezone.utc)).total_seconds() < -60:
+            raise IndependentDataError("Future candle timestamp detected for chart-only M5 data.")
+
+        # Yahoo timestamps identify candle starts. Only closed 5-minute candles
+        # are eligible for either chart interval.
+        df = df.loc[(df.index + pd.to_timedelta(5 * 60, unit="s")) <= pd.Timestamp(now)].copy()
+        if df.empty:
+            raise IndependentDataError("No completed M5 candles are available for chart display.")
+
+        if tf == "M10":
+            grouped = df.resample("10min", origin="epoch", label="left", closed="left")
+            result = grouped.agg({
+                "open": "first",
+                "high": "max",
+                "low": "min",
+                "close": "last",
+                "volume": lambda values: values.sum(min_count=2),
+            })
+            pair_counts = grouped["close"].count()
+            # Exactly two source candles are required; missing/partial pairs
+            # are omitted instead of manufacturing an M10 candle.
+            result = result.loc[pair_counts.eq(2)].copy()
+            df = result.dropna(subset=["open", "high", "low", "close"])
+            if df.empty:
+                raise IndependentDataError("No complete M10 candles could be built from paired M5 data.")
+
+        df = df.tail(count).copy()
+        last_ts = df.index[-1]
+        age_seconds = max(0.0, (now - last_ts.to_pydatetime().astimezone(timezone.utc)).total_seconds())
+        max_age = 20 * 60 if tf == "M5" else 30 * 60
+        is_stale = age_seconds > max_age
+        metadata = {
+            "status": "OK",
+            "chart_only": True,
+            "source": self.settings.source_name,
+            "source_symbol": self.settings.source_symbol,
+            "display_symbol": self.settings.display_symbol,
+            "timeframe": tf,
+            "source_interval": "5m",
+            "range": mapped["range"],
+            "bars_received": len(df),
+            "last_candle_time": _iso(last_ts.to_pydatetime()),
+            "age_seconds": age_seconds,
+            "max_age_seconds": max_age,
+            "is_stale": is_stale,
+            "data_quality_status": "STALE" if is_stale else "FRESH",
+            "limitations": [
+                "Chart-only interval; excluded from STARKX multi-timeframe analysis.",
+                "M5 uses Yahoo Finance 5-minute GC=F futures-proxy candles.",
+                "M10 is aggregated from two completed M5 candles; incomplete pairs are omitted.",
+                "GC=F is COMEX gold futures, not exact broker spot XAUUSD.",
+                "Yahoo data may be delayed, incomplete, unavailable, or rate-limited.",
+            ],
+        }
+        return {"df": df, "metadata": metadata}
+
     def get_rates(self, symbol: Optional[str] = None, timeframe: str = "H1", bars: Optional[int] = None) -> Dict[str, Any]:
         """Fetch actual OHLCV candles for one timeframe.
 
