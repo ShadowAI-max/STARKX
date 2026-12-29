@@ -11,3 +11,14 @@ def test_dashboard_does_not_expose_actionable_trade_instructions():
     assert "confidence.get(" not in source
     assert "Overall bias:" not in source
     assert "BUY/SELL signals" not in source
+
+
+def test_dashboard_has_narrow_screen_layout_rules():
+    source = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "@media (max-width: 768px)" in source
+    assert '[data-testid="stHorizontalBlock"]' in source
+    assert "min-width:100%" in source
+    assert "No trade execution" in source
