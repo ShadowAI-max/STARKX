@@ -93,3 +93,32 @@ class TestAnalyzeTimeframes:
         assert r["status"] == "OK"
         assert r["bias"] == "BULLISH"
         assert r["bullish"] > r["bearish"]
+
+    def test_flat_market_is_neutral_not_bearish(self):
+        n = 250
+        close = np.full(n, 2000.0)
+        df = pd.DataFrame({
+            "open": close,
+            "high": close + 1.0,
+            "low": close - 1.0,
+            "close": close,
+            "volume": np.full(n, 100.0),
+        })
+        df.index = pd.date_range("2024-01-01", periods=n, freq="h", tz="UTC")
+
+        report = analyze_timeframes({"1h": df})["1h"]
+
+        assert report["status"] == "OK"
+        assert report["bias"] == "NEUTRAL"
+        assert report["bullish"] == 0
+        assert report["bearish"] == 0
+        assert report["neutral"] == 4
+
+    def test_non_finite_latest_candle_does_not_create_directional_bias(self):
+        df = make_ohlcv_df(250)
+        df.loc[df.index[-1], "close"] = np.nan
+
+        report = analyze_timeframes({"1h": df})["1h"]
+
+        assert report["status"] == "INSUFFICIENT DATA"
+        assert "non-finite" in report["reason"]
