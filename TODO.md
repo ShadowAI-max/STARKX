@@ -1,37 +1,38 @@
 # STARKX TODO
 
-## Reliability — current priority
+## Data reliability
 
-- [x] Verify future-timestamp and malformed-timestamp handling with successful CI runs #17 and #18.
-- [x] Verify completed-candle selection for H1/M15/H4 with passing boundary tests (runs #18, #33, #35).
-- [ ] Verify D1 daily candle boundary semantics against observed Yahoo timezone/session metadata, including DST/session transitions; do not assume a daily bar is always a fixed UTC 24-hour interval without validation.
-- [x] Add chart-only M5 and M10 intervals; M10 aggregates pairs of completed M5 candles and incomplete pairs are discarded. Run #27 passed.
-- [x] Handle null volume arrays as unavailable and reject missing mandatory OHLC arrays with a clear error; run #35 passed (259 passed, 1 skipped).
-- [x] Verify future timestamp rejection, malformed timestamp handling, UTC timezone normalization, and duplicate/out-of-order candle handling.
-- [x] Verify stale preserved reports cannot be mistaken for current data; run #35 passed. Expand timeframe-specific stale-age coverage if the source audit identifies gaps.
-- [x] Avoid immediate retries on explicit HTTP 429 rate limits; run #22 passed.
-- [ ] Review retry/backoff behavior for network/5xx failures and add bounded retry tests. Explicit HTTP 429 no-retry behavior remains verified (run #22).
-- [ ] Investigate a free direct spot XAUUSD source. Do not relabel futures or CFD data as spot; document licensing, uptime, delay, and limitations before adoption.
+- [x] Verify future/malformed timestamps, UTC normalization, sorting, and duplicate handling (runs #17/#18 and later full-suite runs).
+- [x] Verify completed-candle selection for H1, M15, and H4 (runs #18, #33, #35).
+- [x] Verify D1 exchange-local daily boundaries across DST transitions (run #40).
+- [x] Verify conservative 24-hour UTC fallback when D1 provider timezone metadata is missing or invalid (run #41).
+- [x] Add chart-only M5/M10; M10 aggregates completed M5 pairs and discards incomplete pairs (run #27).
+- [x] Treat null/missing volume as unavailable and reject missing mandatory OHLC arrays clearly (run #35 and later).
+- [x] Prevent stale preserved reports from appearing current; clear old signal/price levels on unavailable data (run #35 and later).
+- [x] Do not retry explicit HTTP 429 rate limits (run #22).
+- [x] Add bounded retry/backoff tests for temporary HTTP 503 and network failures (run #36).
+- [ ] Investigate a free, properly licensed direct spot XAUUSD source; document symbol semantics, delay, uptime, and licensing before adoption.
 
 ## Analysis and research
 
-- [ ] Audit existing EMA, RSI, MACD, ATR, Bollinger, ADX, support/resistance, structure, and multi-timeframe calculations before adding anything.
-- [ ] Add session-hours context as descriptive metadata only, with timezone/DST tests.
+- [ ] Audit existing EMA, RSI, MACD, ATR, Bollinger, ADX, support/resistance, market structure, and multi-timeframe calculations before extending.
+- [ ] Add session-hours context as descriptive metadata only, with timezone/DST regression tests.
 - [ ] Audit backtests for look-ahead bias, candle-close timing, spread, slippage, fees, and out-of-sample separation.
 - [ ] Report drawdowns and losing periods honestly; do not imply profitability.
 
-## Product
+## Product and release
 
-- [ ] Improve mobile dashboard layout and accessibility.
-- [ ] Evaluate free PWA-capable deployment path; Streamlit alone may not meet the full installable-PWA requirement.
+- [x] Add initial narrow-screen CSS layout rules and source regression coverage; awaiting CI and real-device verification.
+- [ ] Verify the mobile layout on an actual phone/browser viewport and check chart/table usability.
+- [ ] Evaluate free hosting and PWA installability separately; Streamlit alone is not a verified installable PWA.
 - [ ] Evaluate secure authentication and deployment secrets management.
 - [ ] Evaluate non-trading data/status alerts.
-- [ ] Add deployment smoke tests and document the live URL once deployed.
+- [ ] Add deployment smoke tests and document the live URL only after deployment.
 
 ## Fixed scope constraints
 
-- Educational market context only; no personalized buy/sell calls, entry/stop-loss/take-profit instructions, or position-sizing recommendations.
-- No broker order placement or automated trading. `execution_enabled=False`; keep any broker data adapter read-only and isolated.
-- Yahoo `GC=F` is COMEX gold futures, not exact Exness XAUUSD spot.
+- Educational market observations only; no personalized financial actions, trade calls, entries, stop-losses, take-profits, or position sizing.
+- No broker order placement or automated trading. Execution remains disabled; any broker data adapter must remain read-only.
+- Yahoo `GC=F` is COMEX gold futures, not exact spot XAUUSD.
 - Never fabricate missing prices, timestamps, candles, or backtest results.
-- Free/open-source dependencies; never commit credentials.
+- Free/open-source dependencies where feasible; never commit credentials or secrets.
