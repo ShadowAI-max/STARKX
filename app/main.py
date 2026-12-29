@@ -101,7 +101,15 @@ with st.sidebar:
     symbol = st.text_input("Display symbol", value=default_symbol, help="Display label for analysis. Independent mode source symbol remains configured separately.")
     bars = st.number_input("Bars per timeframe", min_value=60, max_value=1000, value=int(ind_settings.bars if mode == "independent_gold" else mt5_settings.bars), step=50)
     tfs_default = ",".join(ind_settings.timeframes if mode == "independent_gold" else mt5_settings.timeframes)
-    tfs_raw = st.text_input("Timeframes (comma-separated)", value=tfs_default)
+    tfs_raw = st.text_input(
+        "Timeframes (comma-separated)",
+        value=tfs_default,
+        help=(
+            "Independent Gold supports M5, M10, M15, H1, H4 and D1. "
+            "M5/M10 are optional analysis inputs; leave them out of the default list "
+            "to reduce requests to the free public data source."
+        ),
+    )
     timeframes = [t.strip().upper() for t in tfs_raw.split(",") if t.strip()]
 
     st.divider()
@@ -499,7 +507,10 @@ def render_report(report: dict, selected_mode: str) -> None:
                 "Chart interval",
                 options=["Report timeframe", "M5 (chart only)", "M10 (chart only)"],
                 index=0,
-                help="M5/M10 are visual candle intervals only. They are not added to multi-timeframe analysis.",
+                help=(
+                    "This separate chart request is visual only. M5/M10 can also be "
+                    "included as optional inputs in the analysis timeframes above."
+                ),
                 key="independent_chart_interval",
             )
             if chart_tf != "Report timeframe" and st.button("Load selected chart", key="load_chart_only_interval"):
