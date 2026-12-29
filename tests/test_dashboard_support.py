@@ -80,8 +80,24 @@ def test_can_start_refresh_blocks_inflight_and_cooldown():
 def test_classify_refresh_error_and_mark_stale():
     assert classify_refresh_error(Exception("HTTP 429 too many requests")) == "RATE_LIMIT"
     assert classify_refresh_error(TimeoutError("timed out")) == "TEMPORARY_PROVIDER_FAILURE"
-    stale = mark_report_stale({"market_data_status": {"is_stale": False}, "warnings": []}, "old")
+    stale = mark_report_stale({
+        "status": "OK",
+        "live_price": 2000.0,
+        "market_data_status": {"is_stale": False},
+        "signal": {"signal": "BUY", "snapshot": {"close": 2000.0}},
+        "trade_plan": {"status": "OK", "entry_price": 2000.0, "stop_loss": 1990.0, "take_profit": 2020.0},
+        "confidence": {"score": 80},
+        "warnings": [],
+    }, "old")
+    assert stale["status"] == "DATA_UNAVAILABLE"
     assert stale["market_data_status"]["is_stale"] is True
+    assert stale["signal"]["signal"] == "WAIT"
+    assert stale["signal"]["snapshot"] == {}
+    assert stale["trade_plan"]["status"] == "BLOCKED_STALE_DATA"
+    assert stale["trade_plan"]["entry_price"] is None
+    assert stale["trade_plan"]["stop_loss"] is None
+    assert stale["trade_plan"]["take_profit"] is None
+    assert stale["confidence"]["label"] == "UNAVAILABLE"
     assert "old" in stale["warnings"]
 
 
