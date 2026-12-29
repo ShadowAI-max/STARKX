@@ -145,6 +145,39 @@ def _map_timeframe(timeframe: str) -> Dict[str, str]:
     return dict(TIMEFRAME_MAP[tf])
 
 
+def _completed_candle_mask(
+    index: pd.DatetimeIndex,
+    timeframe: str,
+    now: datetime,
+    exchange_timezone: Optional[str] = None,
+) -> pd.Series:
+    """Identify completed candles using exchange-local calendar boundaries for D1.
+
+    Intraday bars use fixed elapsed durations. Daily bars use the next local
+    calendar midnight when a valid provider exchange timezone is available,
+    which correctly handles 23/25-hour DST days. If timezone metadata is absent
+    or invalid, fall back to a conservative fixed 24-hour UTC duration.
+    """
+    tf = (timeframe or "").strip().upper()
+    if tf == "D1" and exchange_timezone:
+        try:
+            local_starts = index.tz_convert(exchange_timezone)
+            local_closes = local_starts + pd.DateOffset(days=1)
+            now_local = pd.Timestamp(now).tz_convert(exchange_timezone)
+            return pd.Series(local_closes <= now_local, index=index)
+        except (TypeError, ValueError, KeyError):
+            # Missing/invalid timezone metadata: conservative UTC fallback.
+            pass
+
+    seconds = {"M15": 15 * 60, "H1": 60 * 60, "H4": 4 * 60 * 60, "D1": 24 * 60 * 60}
+    if tf not in seconds:
+        raise IndependentDataError(f"Unsupported timeframe '{timeframe}'.")
+    return pd.Series(
+        (index + pd.to_timedelta(seconds[tf], unit="s")) <= pd.Timestamp(now),
+        index=index,
+    )
+
+
 def _build_url(symbol: str, interval: str, range_: str) -> str:
     base = YAHOO_CHART_URL.format(symbol=urllib.parse.quote(symbol, safe="=.^-"))
     query = urllib.parse.urlencode({"interval": interval, "range": range_})
@@ -467,12 +500,12 @@ class IndependentGoldDataClient:
                 f"Future candle timestamp detected for {tf}: {newest_dt.astimezone(timezone.utc).isoformat()}."
             )
 
-        # Only expose fully closed candles to downstream indicators. The
-        # interval duration is applied conservatively to the candle start
-        # timestamp; this may delay a daily candle becoming available, but
-        # prevents a partial candle from changing an analysis after display.
-        interval_seconds = {"M15": 15 * 60, "H1": 60 * 60, "H4": 4 * 60 * 60, "D1": 24 * 60 * 60}[tf]
-        closed_mask = (df.index + pd.to_timedelta(interval_seconds, unit="s")) <= pd.Timestamp(now)
+        # Only expose fully closed candles to downstream indicators. Daily
+        # candles use exchange-local calendar boundaries when Yahoo provides a
+        # valid timezone, so DST transitions do not shift the close by an hour.
+        source_meta = self._meta_from_payload(payload)
+        exchange_timezone = source_meta.get("timezone") if isinstance(source_meta, dict) else None
+        closed_mask = _completed_candle_mask(df.index, tf, now, exchange_timezone)
         df = df.loc[closed_mask].copy()
 
         if len(df) < 60:
@@ -499,7 +532,7 @@ class IndependentGoldDataClient:
         max_age = int(self.settings.max_age_seconds.get(tf, DEFAULT_MAX_AGE_SECONDS.get(tf, 3600)))
         is_stale = age_seconds > max_age
 
-        meta = self._meta_from_payload(payload)
+        meta = source_meta
         # Observed market time from source metadata when present
         source_market_time = None
         rmt = meta.get("regularMarketTime")
@@ -525,8 +558,8 @@ class IndependentGoldDataClient:
             "age_seconds": round(age_seconds, 3),
             "max_age_seconds": max_age,
             "is_stale": bool(is_stale),
-"data_quality_status": "STALE" if is_stale else "FRESH",            
-"is_live_source": False,  # public chart endpoint; never claim broker-live
+            "data_quality_status": "STALE" if is_stale else "FRESH",
+            "is_live_source": False,  # public chart endpoint; never claim broker-live
             "price_type": "gold_futures_proxy",
             "source_meta": meta,
             "limitations": self.source_limitations(),
