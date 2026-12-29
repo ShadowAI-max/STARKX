@@ -221,18 +221,46 @@ def classify_refresh_error(exc: Exception) -> str:
 
 
 def mark_report_stale(report: Dict[str, Any], reason: str) -> Dict[str, Any]:
-    """Mark a preserved report as stale/old context without fabricating prices."""
+    """Mark a preserved report unavailable so old observations cannot look current."""
     out = dict(report or {})
     mds = dict(out.get("market_data_status") or {})
     mds["is_stale"] = True
     mds["data_quality_status"] = "STALE"
     mds["stale_reason"] = reason
     out["market_data_status"] = mds
+
+    # A preserved snapshot is context only. Never leave its prior success state
+    # or derived signal/plan visible as if it were a current result.
+    out["status"] = "DATA_UNAVAILABLE"
+    out["display_is_stale"] = True
+    out["signal"] = {
+        "signal": "WAIT",
+        "bias": "NEUTRAL",
+        "strength": 0,
+        "confidence": 0,
+        "reasons": [reason],
+        "conflicts": ["Preserved report is stale; no current interpretation is available."],
+        "risk_warnings": ["Do not treat preserved data as current market information."],
+        "snapshot": {},
+    }
+    out["trade_plan"] = {
+        "status": "BLOCKED_STALE_DATA",
+        "signal": "WAIT",
+        "entry_type": "NO_TRADE",
+        "entry_price": None,
+        "stop_loss": None,
+        "take_profit": None,
+        "take_profit_2": None,
+        "risk_reward_1": None,
+        "risk_reward_2": None,
+        "notes": [reason],
+    }
+    out["confidence"] = {"score": 0, "label": "UNAVAILABLE", "reasons": [reason]}
+
     warnings = list(out.get("warnings") or [])
     if reason not in warnings:
         warnings.append(reason)
     out["warnings"] = warnings
-    out["display_is_stale"] = True
     return out
 
 def normalize_report_for_display(report: Dict[str, Any], mode: str) -> Dict[str, Any]:
