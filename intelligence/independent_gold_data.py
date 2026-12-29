@@ -221,6 +221,10 @@ class IndependentGoldDataClient:
                     err = TemporaryDataError(f"Provider temporarily unavailable (HTTP {exc.code}).")
                 else:
                     err = IndependentDataError(f"HTTP error from data provider ({exc.code}).")
+                # A 429 is an explicit provider cooldown signal. Retrying immediately
+                # can amplify rate limiting, so surface it without another request.
+                if isinstance(err, RateLimitDataError):
+                    raise err
                 if attempt < attempts - 1:
                     time.sleep(self.settings.retry_backoff_seconds * (attempt + 1))
                     continue
