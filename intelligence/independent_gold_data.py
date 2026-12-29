@@ -630,11 +630,21 @@ class IndependentGoldDataClient:
         data: Dict[str, pd.DataFrame] = {}
         metadata: Dict[str, Dict[str, Any]] = {}
         errors: Dict[str, str] = {}
-        for tf in tfs:
+        for index, tf in enumerate(tfs):
             try:
                 res = self.get_rates(symbol=symbol, timeframe=tf, bars=bars)
                 data[tf.upper()] = res["df"]
                 metadata[tf.upper()] = res["metadata"]
+            except RateLimitDataError as exc:
+                # A provider 429 applies to the endpoint, not just this interval.
+                # Stop immediately instead of sending one more request per timeframe.
+                errors[tf.upper()] = str(exc)
+                for skipped_tf in tfs[index + 1:]:
+                    errors[str(skipped_tf).upper()] = (
+                        "Skipped because the provider rate-limited an earlier "
+                        "timeframe request; wait before retrying."
+                    )
+                break
             except Exception as exc:
                 errors[tf.upper()] = str(exc)
         return {
