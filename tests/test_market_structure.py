@@ -107,7 +107,7 @@ class TestMarketStructure:
 
         assert result["supports"] == []
         assert result["resistances"] == []
-        assert result["reference_close"] if "reference_close" in result else True
+        assert "reference_close" not in result
 
     def test_market_structure_handles_non_finite_latest_candle(self):
         df = make_df([100, 102, 101, 104, 100, 103, 99, 102, 100])
@@ -116,4 +116,4 @@ class TestMarketStructure:
         result = detect_market_structure(df)
 
         assert result["trend"] == "NEUTRAL"
-        assert "No finite, valid OHLC candles" in result["reasons"][0]
+        assert "Latest candle is missing or invalid" in result["reasons"][0]
