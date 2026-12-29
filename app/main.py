@@ -16,6 +16,7 @@ import pandas as pd
 from config.settings import MT5Settings, IndependentGoldSettings
 from intelligence.live_market_analyst import LiveMarketAnalyst
 from intelligence.independent_gold_analyst import IndependentGoldAnalyst
+from intelligence.independent_gold_data import IndependentGoldDataClient, IndependentGoldDataSettings, IndependentDataError
 from app.dashboard_support import (
     get_market_registry,
     get_mode_options,
@@ -474,22 +475,65 @@ def render_report(report: dict, selected_mode: str) -> None:
     try:
         chart = report.get("chart") or {}
         chart_df = chart.get("candles")
+        chart_tf = "REPORT"
+        if selected_mode == "independent_gold":
+            chart_tf = st.selectbox(
+                "Chart interval",
+                options=["Report timeframe", "M5 (chart only)", "M10 (chart only)"],
+                index=0,
+                help="M5/M10 are visual candle intervals only. They are not added to multi-timeframe analysis.",
+                key="independent_chart_interval",
+            )
+            if chart_tf != "Report timeframe" and st.button("Load selected chart", key="load_chart_only_interval"):
+                requested_tf = chart_tf.split(" ")[0]
+                try:
+                    chart_settings = IndependentGoldDataSettings.from_env()
+                    chart_settings.display_symbol = settings_for_run["symbol"]
+                    chart_client = IndependentGoldDataClient(settings=chart_settings)
+                    chart_result = chart_client.get_chart_rates(timeframe=requested_tf, bars=int(bars))
+                    st.session_state["starkx_chart_only_result"] = {
+                        "timeframe": requested_tf,
+                        "df": chart_result["df"],
+                        "metadata": chart_result["metadata"],
+                        "error": None,
+                    }
+                except IndependentDataError as exc:
+                    st.session_state["starkx_chart_only_result"] = {
+                        "timeframe": requested_tf,
+                        "df": None,
+                        "metadata": None,
+                        "error": str(exc),
+                    }
+            chart_only = st.session_state.get("starkx_chart_only_result") or {}
+            if chart_tf != "Report timeframe":
+                requested_tf = chart_tf.split(" ")[0]
+                if chart_only.get("timeframe") == requested_tf and chart_only.get("df") is not None:
+                    chart_df = chart_only["df"]
+                    chart_meta = chart_only.get("metadata") or {}
+                    st.caption(f"{requested_tf} chart-only data · {chart_meta.get('data_quality_status', 'UNKNOWN')} · {chart_meta.get('bars_received', 0)} candles")
+                    if chart_meta.get("is_stale"):
+                        st.warning("These chart candles are stale. Treat them as historical context only.")
+                elif chart_only.get("timeframe") == requested_tf and chart_only.get("error"):
+                    st.warning(f"{requested_tf} chart unavailable: {chart_only['error']}")
+                else:
+                    st.info("Select an M5/M10 interval, then tap **Load selected chart**. These candles remain separate from analysis.")
         if chart_df is None or (hasattr(chart_df, "empty") and chart_df.empty):
             st.warning("Chart unavailable: no candle data included in report.")
         else:
             fig = go.Figure()
-            fig.add_trace(go.Candlestick(x=chart_df.index, open=chart_df["open"], high=chart_df["high"], low=chart_df["low"], close=chart_df["close"], name="Price"))
-            from analysis.indicators import calculate_indicators
-            d2 = calculate_indicators(chart_df.copy())
-            for col in ["EMA_20", "EMA_50", "EMA_200"]:
-                if col in d2.columns:
-                    fig.add_trace(go.Scatter(x=d2.index, y=d2[col], name=col))
+            fig.add_trace(go.Candlestick(x=chart_df.index, open=chart_df["open"], high=chart_df["high"], low=chart_df["low"], close=chart_df["close"], name="Observed price"))
+            if chart_tf == "REPORT":
+                from analysis.indicators import calculate_indicators
+                d2 = calculate_indicators(chart_df.copy())
+                for col in ["EMA_20", "EMA_50", "EMA_200"]:
+                    if col in d2.columns:
+                        fig.add_trace(go.Scatter(x=d2.index, y=d2[col], name=col))
             fig.update_layout(template="plotly_dark", height=520, xaxis_rangeslider_visible=False)
             st.plotly_chart(fig, use_container_width=True)
             source_note = chart.get("source_symbol") or chart.get("source") or "report"
-            st.caption(f"Chart source: {source_note}. No separate chart fetch was performed.")
+            st.caption(f"Chart source: {source_note}.")
             if selected_mode == "independent_gold":
-                st.caption("Independent mode chart uses GC=F futures proxy candles, not exact spot XAUUSD.")
+                st.caption("Independent mode uses GC=F COMEX gold futures proxy candles, not exact spot XAUUSD. M5/M10 are chart-only and excluded from analyst calculations.")
     except Exception as exc:
         st.warning(f"Chart unavailable: {exc}")
 
