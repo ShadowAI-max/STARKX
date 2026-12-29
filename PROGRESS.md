@@ -5,7 +5,7 @@ Updated: 2026-12-29
 ## Repository and verified baseline
 
 - Active repository: `ShadowAI-max/STARKX`, branch `main` (private).
-- Latest verified CI: run #51, Python 3.12, **274 passed, 1 skipped**; compileall and the full test suite succeeded.
+- Latest verified CI: run #55 (GitHub Actions run ID `52505489422`), Python 3.12, **274 passed, 1 skipped** in 3.50s; compileall and the full test suite succeeded.
 - App: Python / Streamlit; gold-only market research dashboard.
 - Independent Gold uses Yahoo Finance `GC=F` (COMEX gold futures) as a proxy. It is not exact spot XAUUSD or verified real-time Exness pricing.
 - No public deployment URL or verified installable PWA exists yet.
@@ -19,11 +19,14 @@ Updated: 2026-12-29
 - Missing mandatory OHLC arrays fail clearly; missing/null volume remains unavailable rather than fabricated as zero.
 - HTTP 429 is not retried. Temporary HTTP 503 and network failures use bounded retry/backoff, with exhaustion tests.
 - Failed refreshes cannot present a preserved old report as fresh: stale reports are marked unavailable, old signals are neutralized, and old price levels are cleared.
-- CI run #41 verified the current data-reliability baseline: **266 passed, 1 skipped**.
+- CI run #41 verified the earlier data-reliability baseline: **266 passed, 1 skipped**.
 
 ## Current product work
 
-- Added narrow-screen CSS rules to stack Streamlit columns vertically, constrain chart/table overflow, and compact metric spacing on phone widths. Source regression tests pass; real-device verification remains open.\n- Added indicator regression coverage for RSI/ATR warm-up, RSI edge cases, MACD consistency, Bollinger band ordering, and missing OHLC inputs.\n- Escaped provider-derived strings before inserting them into custom HTML.\n- Added DEPLOYMENT.md with the Community Cloud entrypoint, Python version, private-repository permissions, and post-deploy smoke checks.
+- Added narrow-screen CSS rules to stack Streamlit columns vertically, constrain chart/table overflow, and compact metric spacing on phone widths. Source regression tests pass; real-device verification remains open.
+- Added indicator regression coverage for RSI/ATR warm-up, RSI edge cases, MACD consistency, Bollinger band ordering, and missing OHLC inputs.
+- Escaped provider-derived strings before inserting them into custom HTML.
+- Added DEPLOYMENT.md with the Community Cloud entrypoint, Python version, private-repository permissions, and post-deploy smoke checks.
 - Existing dashboard supports manual refresh, optional auto-refresh, source/freshness notices, educational market structure, multi-timeframe observations, and chart-only M5/M10.
 - No manifest or service worker is present. Streamlit's responsive browser UI does not by itself establish full PWA installability.
 - No live deployment has been performed or verified.
