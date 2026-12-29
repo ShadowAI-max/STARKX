@@ -279,6 +279,32 @@ def _close_trade(
     })
     return trade
 
+def _mark_to_market_equity(
+    realized_equity: float,
+    open_trade: Optional[Dict[str, Any]],
+    mark_price: Optional[float],
+    config: BacktestConfig,
+) -> float:
+    """Mark an open position to the bar close, including estimated exit costs."""
+    if open_trade is None or mark_price is None or mark_price <= 0:
+        return float(realized_equity)
+
+    direction = open_trade["direction"]
+    units = float(open_trade["units"])
+    entry_price = float(open_trade["entry_price"])
+    raw_entry_price = float(open_trade["raw_entry_price"])
+    estimated_exit_price = _execution_price(mark_price, "exit", direction, config)
+
+    if direction == "long":
+        unrealized_pnl = (estimated_exit_price - entry_price) * units
+    else:
+        unrealized_pnl = (entry_price - estimated_exit_price) * units
+
+    entry_commission = raw_entry_price * units * config.commission
+    estimated_exit_commission = mark_price * units * config.commission
+    unrealized_pnl -= entry_commission + estimated_exit_commission
+    return float(realized_equity + unrealized_pnl)
+
 
 def run_backtest(
     df: pd.DataFrame,
@@ -380,7 +406,11 @@ def run_backtest(
                 stop_price = entry * (1.0 - cfg.stop_loss_pct) if cfg.stop_loss_pct else None
                 take_price = entry * (1.0 + cfg.take_profit_pct) if cfg.take_profit_pct else None
                 # Conservative: if both could be hit in the same bar, assume stop first.
-                if stop_price is not None and bar_low <= stop_price:
+                if stop_price is not None and bar_open is not None and bar_open <= stop_price:
+                    # A stop cannot fill at its trigger after price has gapped below it.
+                    exit_price_raw = bar_open
+                    exit_reason = "stop_loss_gap"
+                elif stop_price is not None and bar_low <= stop_price:
                     exit_price_raw = stop_price
                     exit_reason = "stop_loss"
                 elif take_price is not None and bar_high >= take_price:
@@ -389,7 +419,11 @@ def run_backtest(
             else:
                 stop_price = entry * (1.0 + cfg.stop_loss_pct) if cfg.stop_loss_pct else None
                 take_price = entry * (1.0 - cfg.take_profit_pct) if cfg.take_profit_pct else None
-                if stop_price is not None and bar_high >= stop_price:
+                if stop_price is not None and bar_open is not None and bar_open >= stop_price:
+                    # A short stop cannot fill at its trigger after price has gapped above it.
+                    exit_price_raw = bar_open
+                    exit_reason = "stop_loss_gap"
+                elif stop_price is not None and bar_high >= stop_price:
                     exit_price_raw = stop_price
                     exit_reason = "stop_loss"
                 elif take_price is not None and bar_low <= take_price:
@@ -423,7 +457,7 @@ def run_backtest(
             open_trade["_execute_exit_now"] = True
 
         equity_timestamps.append(ts)
-        equity_curve.append(float(equity))
+        equity_curve.append(_mark_to_market_equity(equity, open_trade, bar_close, cfg))
 
     # Close any open trade at final bar close (end-of-test mark-to-market exit)
     if open_trade is not None:
@@ -505,7 +539,8 @@ def run_backtest(
             "SIMULATED_BACKTEST: simulation only. No live orders. No real-money execution.",
             "Observed historical data is used as input; performance metrics are simulated/hypothetical.",
             "Signals are generated using data available up to each bar (no look-ahead).",
-            "Entries/exits are simulated on the next bar open unless stop/take is hit intrabar.",
+            "Entries/exits are simulated on the next bar open unless stop/take is hit intrabar; stop gaps fill at the observed open.",
+            "Open positions are marked to the bar close with estimated exit costs; final equity is realized at the end of the test.",
             "Spread/commission/slippage are configurable assumptions and are NOT verified broker/exchange costs.",
             "Results are hypothetical and based solely on the provided historical data.",
         ],
