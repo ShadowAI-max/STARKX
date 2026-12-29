@@ -5,8 +5,8 @@ Updated: 2026-12-29
 ## Repository and verified baseline
 
 - Active repository: `ShadowAI-max/STARKX`, branch `main` (private).
-- Latest verified CI on the base branch: run #55 (GitHub Actions run ID `52505489422`), Python 3.12, **274 passed, 1 skipped** in 3.50s; compileall and the full test suite succeeded.
-- Current feature branch: `feature/independent-gold-m5-m10-analysis`; M5/M10 analysis changes are committed but CI is pending.
+- Latest verified feature CI: run #61 (PR #4 merge ref), Python 3.12, **281 passed, 1 skipped** in 2.02s; compileall and the full test suite succeeded. Main push CI run #62 is still pending.
+- Latest merged main commit: `ae77bdeb502e37784d4e5cb8b0fe0068f962e133`.
 - App: Python / Streamlit; gold-only market research dashboard.
 - Independent Gold uses Yahoo Finance `GC=F` (COMEX gold futures) as a proxy. It is not exact spot XAUUSD or verified real-time Exness pricing.
 - No public deployment URL or verified installable PWA exists yet.
@@ -16,12 +16,13 @@ Updated: 2026-12-29
 - Timestamp parsing, UTC normalization, malformed/future timestamp handling, sorting, and duplicate removal have regression coverage.
 - Completed-candle boundaries are tested for H1, M15, H4, and D1.
 - D1 uses exchange-local calendar-day boundaries when valid provider timezone metadata is available, including DST transitions. Missing or invalid timezone metadata falls back conservatively to a fixed 24-hour UTC boundary.
-- M5 and M10 are now optional Independent Gold analysis inputs on the feature branch. M5 uses Yahoo 5-minute candles; M10 is aggregated only from exactly paired completed M5 candles. They remain excluded from the default timeframe list to limit requests to the free provider.
+- M5 and M10 are optional Independent Gold analysis inputs. M5 uses Yahoo 5-minute candles; M10 is aggregated only from exactly paired completed M5 candles. They remain excluded from the default timeframe list to limit requests to the free provider.
 - Separate chart-only M5 and M10 requests remain available. Incomplete M10 pairs are omitted rather than fabricated.
 - Missing mandatory OHLC arrays fail clearly; missing/null volume remains unavailable rather than fabricated as zero.
 - HTTP 429 is not retried. Temporary HTTP 503 and network failures use bounded retry/backoff, with exhaustion tests.
 - Failed refreshes cannot present a preserved old report as fresh: stale reports are marked unavailable, old signals are neutralized, and old price levels are cleared.
-- Base-branch CI run #55 verified **274 passed, 1 skipped**. The new M5/M10 feature branch has not yet completed CI.
+- Historical simulation now executes scheduled next-bar exits before intrabar checks, preserves pending exits when the open is missing, fills stop gaps at the observed open, and marks open positions to the bar close for drawdown calculations.
+- Regression coverage for the merged M5/M10 and backtest fixes passed in CI run #61: **281 passed, 1 skipped**. Cost assumptions remain unverified; broader strategy validation is still open.
 
 ## Current product work
 
@@ -35,10 +36,10 @@ Updated: 2026-12-29
 
 ## Remaining work
 
-1. Run CI for the M5/M10 feature branch and fix any regression before merge.
-2. Validate the mobile CSS against a real narrow viewport; CSS source tests are not a substitute for device/browser testing.
-3. Assess a free deployment option and whether a separate PWA shell is justified. Do not promise zero-cost hosting or installability until verified.
-4. Audit existing indicator calculations and any backtesting for completed-candle timing, look-ahead bias, fees, spread, slippage, and out-of-sample separation.
+1. Validate the mobile CSS against a real narrow viewport; CSS source tests are not a substitute for device/browser testing.
+2. Assess a free deployment option and whether a separate PWA shell is justified. Do not promise zero-cost hosting or installability until verified.
+3. Complete a broader audit of ADX, support/resistance, market structure, and multi-timeframe calculations.
+4. Audit backtests for candle-close timing, cost sensitivity, out-of-sample separation, and robustness across market regimes. Existing cost inputs are assumptions, not verified broker costs.
 5. Investigate a properly licensed, documented direct spot XAUUSD data source. Never relabel futures/CFD data as spot.
 6. Add deployment smoke tests only after a host and live URL exist.
 
