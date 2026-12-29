@@ -101,6 +101,7 @@ class TestMarketStructure:
 
     def test_support_resistance_rejects_non_finite_latest_close(self):
         df = make_df([100, 102, 101, 104, 100, 103, 99, 102, 100])
+        df["close"] = df["close"].astype(float)
         df.iloc[-1, df.columns.get_loc("close")] = float("inf")
 
         result = detect_support_resistance(df, left=1, right=1)
