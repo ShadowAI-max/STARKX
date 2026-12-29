@@ -556,7 +556,10 @@ def render_report(report: dict, selected_mode: str) -> None:
             st.write(f"- {w}")
 
     with st.expander("Raw analysis report"):
-        st.json({k: v for k, v in report.items() if k != "chart"})
+        # Keep diagnostics useful without exposing internal directional
+        # action fields or hypothetical order levels in the dashboard.
+        hidden_fields = {"chart", "signal", "trade_plan", "confidence"}
+        st.json({k: v for k, v in report.items() if k not in hidden_fields})
 
     st.info("Educational market research only. No buy/sell calls, trade plans, order execution, or profit claims are provided.")
 
