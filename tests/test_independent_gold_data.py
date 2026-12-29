@@ -356,6 +356,29 @@ def test_rejects_candles_with_inconsistent_ohlc():
     assert float(df.iloc[0]["close"]) == 2000.0
 
 
+def test_null_volume_array_is_treated_as_missing_not_crashing():
+    now = int(datetime.now(timezone.utc).timestamp())
+    timestamps = [now - 7200, now - 3600, now]
+    payload = _payload(timestamps, [2000.0, 2001.0, 2002.0])
+    payload["chart"]["result"][0]["indicators"]["quote"][0]["volume"] = None
+
+    client = FakeClient(payload)
+    df = client._parse_chart_payload(payload, "H1")
+
+    assert len(df) == 3
+    assert df["volume"].isna().all()
+
+
+def test_missing_ohlc_array_returns_clear_data_error():
+    now = int(datetime.now(timezone.utc).timestamp())
+    payload = _payload([now - 3600, now], [2000.0, 2001.0])
+    payload["chart"]["result"][0]["indicators"]["quote"][0]["high"] = None
+
+    client = FakeClient(payload)
+    with pytest.raises(IndependentDataError, match="OHLC arrays"):
+        client._parse_chart_payload(payload, "H1")
+
+
 def test_missing_volume_is_not_fabricated_as_zero():
     now = int(datetime.now(timezone.utc).timestamp())
     ts = [now - 7200, now - 3600, now]
