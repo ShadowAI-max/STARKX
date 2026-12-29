@@ -4,33 +4,47 @@ Updated: 2026-12-29
 
 ## Repository and verified baseline
 
-- Active connected repository: `ShadowAI-max/STARKX`, branch `main`.
-- This is the connected GitHub repository. The local Codespaces path named in an older handoff (`/workspaces/shadow-ai-trader-`) is not directly mounted in this session.
-- Latest verified CI: run #35 passed on Python 3.12 with `259 passed, 1 skipped` and compileall succeeded. This includes provider-array robustness, M15/H4 closed-candle boundary tests, and stale-report suppression.
-- App: Python / Streamlit; gold-only analysis; Yahoo Finance `GC=F` futures proxy, not broker spot XAUUSD.
-- Order execution must remain disabled.
+- Active repository: `ShadowAI-max/STARKX`, branch `main` (private).
+- Latest verified CI before the current mobile-layout change: run #41, Python 3.12, **266 passed, 1 skipped**; compileall succeeded.
+- App: Python / Streamlit; gold-only market research dashboard.
+- Independent Gold uses Yahoo Finance `GC=F` (COMEX gold futures) as a proxy. It is not exact spot XAUUSD or verified real-time Exness pricing.
+- No public deployment URL or verified installable PWA exists yet.
 
-## Completed in this session
+## Completed reliability work
 
-1. Read the existing dashboard, report-normalization helpers, independent data client, analyst, settings, tests, and CI workflow before editing.
-2. Verified future-dated candles are rejected and malformed provider timestamps are skipped without discarding otherwise valid candles.
-3. Added regression coverage for malformed timestamps, out-of-order candles, duplicate timestamps (last provider occurrence retained), and the H1 candle-close boundary.
-4. Verified GitHub Actions runs #17 and #18 for timestamp parsing and candle ordering/close-boundary tests.
-5. Added chart-only M5 and M10 viewing. M5 uses observed Yahoo 5-minute candles; M10 aggregates two completed M5 candles and drops incomplete pairs. These intervals are intentionally isolated from the analysis timeframe list. GitHub Actions run #27 passed compilation and the full test suite.
-6. Hardened provider payload parsing: null/missing volume is unavailable (never fabricated as zero); missing mandatory OHLC arrays produce a clear data error. Run #35 passed.
-7. Added completed-candle boundary regression tests for M15 and H4; run #33 passed and the tests remain green in #35.
-8. Fixed stale preserved-report behavior: failed refreshes now mark the report DATA_UNAVAILABLE, replace old signal/confidence with unavailable/WAIT states, and clear stale price levels. Regression test passed in run #35.
+- Timestamp parsing, UTC normalization, malformed/future timestamp handling, sorting, and duplicate removal have regression coverage.
+- Completed-candle boundaries are tested for H1, M15, H4, and D1.
+- D1 uses exchange-local calendar-day boundaries when valid provider timezone metadata is available, including DST transitions. Missing or invalid timezone metadata falls back conservatively to a fixed 24-hour UTC boundary.
+- Chart-only M5 and M10 are available separately from analysis inputs. M10 aggregates pairs of completed M5 candles and drops incomplete pairs.
+- Missing mandatory OHLC arrays fail clearly; missing/null volume remains unavailable rather than fabricated as zero.
+- HTTP 429 is not retried. Temporary HTTP 503 and network failures use bounded retry/backoff, with exhaustion tests.
+- Failed refreshes cannot present a preserved old report as fresh: stale reports are marked unavailable, old signals are neutralized, and old price levels are cleared.
+- CI run #41 verified the current data-reliability baseline: **266 passed, 1 skipped**.
 
-## Current status
+## Current product work
 
-- Step 1 — data reliability: **in progress**. Future/malformed timestamp handling, sorting/deduplication, H1/M15/H4 close-boundary behavior, chart-only M5/M10 aggregation, provider volume/OHLC validation, and stale-report suppression have passing regression coverage. D1 boundary semantics, bounded retry/backoff tests, and source diagnostics remain open.
-- Step 2 — educational indicators and market context: existing code already includes EMA, RSI, MACD, Bollinger Bands, ATR, support/resistance, market structure, and multi-timeframe analysis. Audit ADX, session context, and whether indicator inputs use completed candles before adding duplicates.
-- Trading calls, entry/SL/TP instructions, lot sizing, broker order placement, and automated trading: **not in scope**. Keep output educational and non-actionable; execution remains disabled.
-- Step 5 — non-actionable research journal, transparent historical evaluation, and backtesting: audit existing backtester before extending; disclose spread/slippage assumptions and out-of-sample limitations.
-- Step 6 — mobile layout, PWA/installability, login, alerts, and deployment: not yet complete. Streamlit's mobile browser experience is not itself a complete installable PWA; assess a small free wrapper/front-end only after data reliability is complete.
+- Added narrow-screen CSS rules to stack Streamlit columns vertically, constrain chart/table overflow, and compact metric spacing on phone widths. A source regression test was added; CI is pending for these latest commits.
+- Existing dashboard supports manual refresh, optional auto-refresh, source/freshness notices, educational market structure, multi-timeframe observations, and chart-only M5/M10.
+- No manifest or service worker is present. Streamlit's responsive browser UI does not by itself establish full PWA installability.
+- No live deployment has been performed or verified.
+
+## Remaining work
+
+1. Validate the mobile CSS against a real narrow viewport; CSS source tests are not a substitute for device/browser testing.
+2. Assess a free deployment option and whether a separate PWA shell is justified. Do not promise zero-cost hosting or installability until verified.
+3. Audit existing indicator calculations and backtesting for completed-candle timing, look-ahead bias, fees, spread, slippage, and out-of-sample separation.
+4. Investigate a properly licensed, documented direct spot XAUUSD data source. Never relabel futures/CFD data as spot.
+5. Add deployment smoke tests only after a host and live URL exist.
+
+## Fixed scope and safety
+
+- Educational market observations only; no personalized financial actions, trade calls, entries, stop-losses, take-profits, or position sizing.
+- No broker order placement or automated trading. Execution remains disabled; any broker data adapter must remain read-only.
+- Never fabricate missing prices, timestamps, candles, or backtest results.
+- Free/open-source dependencies where feasible; never commit credentials or secrets.
 
 ## Verification policy
 
-- Record exact CI run IDs and test totals; never infer test success from a queued run.
-- Do not claim deployment until a public app URL is live and tested.
+- Record exact CI run IDs and test totals; never infer success from a queued run.
+- Do not claim deployment until a live URL has been smoke-tested.
 - No secrets in source control.
