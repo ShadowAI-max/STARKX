@@ -180,6 +180,27 @@ class TestIndependentGoldDataClient:
         assert result["df"].index[-1] == pd.Timestamp(now - 3600, unit="s", tz="UTC")
         assert pd.Timestamp(now - 1, unit="s", tz="UTC") not in result["df"].index
 
+    @pytest.mark.parametrize(("timeframe", "interval_seconds"), [("M15", 15 * 60), ("H4", 4 * 60 * 60)])
+    def test_m15_and_h4_exclude_unfinished_candles(self, monkeypatch, timeframe, interval_seconds):
+        from intelligence import independent_gold_data
+
+        fixed_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = int(fixed_now.timestamp())
+        monkeypatch.setattr(independent_gold_data, "_utc_now", lambda: fixed_now)
+
+        # Supply 60 fully closed intervals and one newer, still-forming candle.
+        timestamps = list(range(now - interval_seconds * 60, now, interval_seconds)) + [now - 1]
+        closes = [2000.0 + i for i in range(len(timestamps))]
+        client = FakeClient(_payload(timestamps, closes))
+
+        result = client.get_rates(timeframe=timeframe, bars=60)
+
+        assert len(result["df"]) == 60
+        assert result["df"].index[-1] == pd.Timestamp(
+            now - interval_seconds, unit="s", tz="UTC"
+        )
+        assert pd.Timestamp(now - 1, unit="s", tz="UTC") not in result["df"].index
+
     def test_unsupported_timeframe_raises(self):
         client = FakeClient(_payload([1, 2], [1, 2]))
         with pytest.raises(IndependentDataError):
