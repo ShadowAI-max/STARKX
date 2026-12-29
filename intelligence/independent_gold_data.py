@@ -388,25 +388,32 @@ class IndependentGoldDataClient:
         out = {k: meta.get(k) for k in keys if k in meta}
         return out
 
-    def get_chart_rates(self, timeframe: str = "M5", bars: Optional[int] = None) -> Dict[str, Any]:
-        """Fetch chart-only M5/M10 candles without adding them to analysis timeframes.
+    def get_chart_rates(
+        self,
+        timeframe: str = "M5",
+        bars: Optional[int] = None,
+        symbol: Optional[str] = None,
+        include_in_analysis: bool = False,
+    ) -> Dict[str, Any]:
+        """Fetch M5/M10 candles from Yahoo's 5-minute feed.
 
-        Yahoo provides 5-minute candles. M10 is aggregated from pairs of fully
-        completed M5 candles; incomplete pairs are discarded. This method is
-        deliberately separate from get_rates() so chart intervals cannot enter
-        the multi-timeframe analyst or its derived outputs.
+        M10 is aggregated only from pairs of fully completed M5 candles;
+        incomplete pairs are discarded. By default this remains a chart-only
+        request. The analysis path opts in explicitly so visual chart requests
+        cannot silently become multi-timeframe inputs.
         """
         tf = (timeframe or "").strip().upper()
         if tf not in {"M5", "M10"}:
-            raise IndependentDataError("Chart-only timeframe must be M5 or M10.")
+            raise IndependentDataError("Timeframe must be M5 or M10.")
 
+        sym = _normalize_symbol(symbol or self.settings.source_symbol)
         count = int(bars or self.settings.bars)
         if count < 1:
-            raise IndependentDataError("bars must be >= 1 for chart display.")
+            raise IndependentDataError("bars must be >= 1.")
 
         # Yahoo's 5-minute interval is available for a limited recent history.
         mapped = {"interval": "5m", "range": "60d"}
-        url = _build_url(self.settings.source_symbol, mapped["interval"], mapped["range"])
+        url = _build_url(sym, mapped["interval"], mapped["range"])
         payload = self._fetch_json(url)
         df = self._parse_chart_payload(payload, "M5")
         now = _utc_now()
@@ -447,9 +454,10 @@ class IndependentGoldDataClient:
         is_stale = age_seconds > max_age
         metadata = {
             "status": "OK",
-            "chart_only": True,
+            "chart_only": not include_in_analysis,
+            "analysis_eligible": bool(include_in_analysis),
             "source": self.settings.source_name,
-            "source_symbol": self.settings.source_symbol,
+            "source_symbol": sym,
             "display_symbol": self.settings.display_symbol,
             "timeframe": tf,
             "source_interval": "5m",
@@ -461,8 +469,12 @@ class IndependentGoldDataClient:
             "is_stale": is_stale,
             "data_quality_status": "STALE" if is_stale else "FRESH",
             "limitations": [
-                "Chart-only interval; excluded from STARKX multi-timeframe analysis.",
-                "M5 uses Yahoo Finance 5-minute GC=F futures-proxy candles.",
+                (
+                    "Analysis-eligible interval when explicitly requested."
+                    if include_in_analysis
+                    else "Chart-only interval; excluded from STARKX multi-timeframe analysis."
+                ),
+                f"M5 uses Yahoo Finance 5-minute {sym} candles.",
                 "M10 is aggregated from two completed M5 candles; incomplete pairs are omitted.",
                 "GC=F is COMEX gold futures, not exact broker spot XAUUSD.",
                 "Yahoo data may be delayed, incomplete, unavailable, or rate-limited.",
@@ -479,11 +491,25 @@ class IndependentGoldDataClient:
         """
         sym = _normalize_symbol(symbol or self.settings.source_symbol)
         tf = (timeframe or "").upper().strip()
-        mapped = _map_timeframe(tf)
         count = int(bars or self.settings.bars)
         if count < 60:
             raise IndependentDataError("bars must be >= 60 for indicator-ready analysis.")
 
+        if tf in {"M5", "M10"}:
+            result = self.get_chart_rates(
+                timeframe=tf,
+                bars=count,
+                symbol=sym,
+                include_in_analysis=True,
+            )
+            if len(result["df"]) < 60:
+                raise IndependentDataError(
+                    f"Insufficient completed candles returned for {tf}: "
+                    f"got {len(result['df'])}, need >= 60."
+                )
+            return result
+
+        mapped = _map_timeframe(tf)
         url = _build_url(sym, mapped["interval"], mapped["range"])
         payload = self._fetch_json(url)
         df = self._parse_chart_payload(payload, tf)
