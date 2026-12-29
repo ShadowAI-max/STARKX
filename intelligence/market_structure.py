@@ -42,6 +42,27 @@ def _valid_pivot_settings(left: int, right: int, lookback: int) -> bool:
     )
 
 
+def _has_valid_latest_candle(df: pd.DataFrame) -> bool:
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return False
+    required = {"high", "low", "close"}
+    if not required.issubset(df.columns):
+        return False
+    latest = df.iloc[-1]
+    values = []
+    for column in ("high", "low", "close"):
+        try:
+            values.append(float(latest[column]))
+        except (TypeError, ValueError, OverflowError):
+            return False
+    high, low, close = values
+    return (
+        all(np.isfinite(value) for value in values)
+        and high >= low
+        and low <= close <= high
+    )
+
+
 def _pivot_highs(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
     values = df["high"].to_numpy(dtype=float)
     result = [False] * len(values)
@@ -171,6 +192,8 @@ def detect_support_resistance(
     ):
         return empty
 
+    if not _has_valid_latest_candle(df):
+        return empty
     data = _prepare_swing_data(df)
     if data.empty or "close" not in data.columns:
         return empty
@@ -257,6 +280,10 @@ def detect_market_structure(df: pd.DataFrame, lookback: int = 120) -> Dict[str, 
         return result
     if not isinstance(lookback, int) or isinstance(lookback, bool) or lookback < 1:
         result["reasons"].append("Invalid lookback setting for structure analysis.")
+        return result
+
+    if not _has_valid_latest_candle(df):
+        result["reasons"].append("Latest candle is missing or invalid; current structure is unavailable.")
         return result
 
     data = _prepare_swing_data(df)
