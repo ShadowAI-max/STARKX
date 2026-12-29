@@ -4,9 +4,12 @@
 
 - [x] Verify future-timestamp and malformed-timestamp handling with successful CI runs #17 and #18.
 - [ ] Audit completed-candle selection: exclude an unfinished current interval consistently across M15/H1/H4/D1.
+- [x] Add chart-only M5 and M10 intervals; M10 aggregates pairs of completed M5 candles and incomplete pairs are discarded. Run #27 passed.
+- [x] Handle null volume arrays as unavailable and reject missing mandatory OHLC arrays with a clear error; regression tests added, run #29 pending.
 - [x] Verify future timestamp rejection, malformed timestamp handling, UTC timezone normalization, and duplicate/out-of-order candle handling.
 - [ ] Verify stale data at every timeframe produces a clearly blocked/unavailable report; confirm stale preserved reports cannot be mistaken for current data.
-- [ ] Review retry/backoff and rate-limit behavior; avoid retry storms.
+- [x] Avoid immediate retries on explicit HTTP 429 rate limits; run #22 passed.
+- [ ] Review retry/backoff behavior for network/5xx failures and add bounded retry tests.
 - [ ] Investigate a free direct spot XAUUSD source. Do not relabel futures or CFD data as spot; document licensing, uptime, delay, and limitations before adoption.
 
 ## Analysis and research
