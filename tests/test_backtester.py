@@ -184,6 +184,73 @@ class TestBacktestSimulation:
         assert trade["exit_reason"] == "opposite_signal"
         assert trade["net_pnl"] == pytest.approx((115.0 - 110.0) * (1000.0 / 110.0))
 
+    def test_scheduled_opposite_exit_at_open_precedes_intrabar_stop(self, monkeypatch):
+        df = make_simple_df()
+        # The scheduled exit is at bar 4 open (115). Its low also crosses
+        # the stop level, but the already-scheduled open exit must win.
+        df.loc[df.index[4], "low"] = 100.0
+        signals = ["WAIT", "BUY", "WAIT", "SELL", "WAIT", "WAIT"]
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda history, **k: {
+                "signal": signals[len(history) - 1],
+                "strength": 80,
+                "bias": "BULLISH",
+                "reasons": [],
+                "conflicts": [],
+                "consensus": {},
+            },
+        )
+        cfg = BacktestConfig(
+            initial_capital=1000.0,
+            spread=0.0,
+            commission=0.0,
+            slippage=0.0,
+            stop_loss_pct=0.05,
+        )
+
+        report = run_backtest(df, config=cfg)
+        trade = report["trades"][0]
+
+        assert trade["exit_time"] == df.index[4]
+        assert trade["exit_price"] == 115.0
+        assert trade["exit_reason"] == "opposite_signal"
+
+    def test_scheduled_exit_waits_for_next_valid_open(self, monkeypatch):
+        df = make_simple_df()
+        # The exit is due on bar 4, but its open is missing. The low crosses
+        # the stop; that intrabar move must not pre-empt the scheduled exit.
+        df.loc[df.index[4], "open"] = np.nan
+        df.loc[df.index[4], "low"] = 100.0
+        signals = ["WAIT", "BUY", "WAIT", "SELL", "WAIT", "WAIT"]
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda history, **k: {
+                "signal": signals[len(history) - 1],
+                "strength": 80,
+                "bias": "BULLISH",
+                "reasons": [],
+                "conflicts": [],
+                "consensus": {},
+            },
+        )
+        cfg = BacktestConfig(
+            initial_capital=1000.0,
+            spread=0.0,
+            commission=0.0,
+            slippage=0.0,
+            stop_loss_pct=0.05,
+        )
+
+        report = run_backtest(df, config=cfg)
+        trade = report["trades"][0]
+
+        assert trade["exit_time"] == df.index[5]
+        assert trade["exit_price"] == 105.0
+        assert trade["exit_reason"] == "opposite_signal"
+
     def test_costs_and_spread_reduce_profit(self, monkeypatch):
         df = make_simple_df()
         signals = ["WAIT", "BUY", "WAIT", "SELL", "WAIT", "WAIT"]

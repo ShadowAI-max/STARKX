@@ -348,50 +348,56 @@ def run_backtest(
                 })
             pending_entry = None
 
-        # 2) Manage open trade (stop/take) using current bar's range (conservative intrabar check).
-        if open_trade is not None and bar_high is not None and bar_low is not None:
+        # 2) Execute a previously scheduled exit at this bar's open.
+        # It must take precedence over stop/take checks using this bar's range.
+        pending_exit_at_open = (
+            open_trade is not None and bool(open_trade.get("_execute_exit_now", False))
+        )
+        if pending_exit_at_open and open_trade is not None:
+            if bar_open is not None and bar_open > 0:
+                open_trade.pop("_execute_exit_now", None)
+                reason = open_trade.pop("_pending_exit_reason", "opposite_signal")
+                closed = _close_trade(open_trade, ts, float(bar_open), reason, cfg)
+                equity += float(closed["net_pnl"])
+                trades.append(closed)
+                open_trade = None
+
+        # 3) Manage open trade with this bar's range only when no open exit is pending.
+        # If the open is missing/invalid, preserve the pending exit for the next valid bar
+        # and do not let later intrabar data pre-empt the scheduled open exit.
+        if (
+            open_trade is not None
+            and not pending_exit_at_open
+            and bar_high is not None
+            and bar_low is not None
+        ):
             direction = open_trade["direction"]
             entry = float(open_trade["entry_price"])
-            stop_hit = False
-            take_hit = False
             exit_price_raw = None
             exit_reason = None
 
             if direction == "long":
                 stop_price = entry * (1.0 - cfg.stop_loss_pct) if cfg.stop_loss_pct else None
                 take_price = entry * (1.0 + cfg.take_profit_pct) if cfg.take_profit_pct else None
-                # conservative: if both could be hit in same bar, assume stop first
+                # Conservative: if both could be hit in the same bar, assume stop first.
                 if stop_price is not None and bar_low <= stop_price:
-                    stop_hit = True
                     exit_price_raw = stop_price
                     exit_reason = "stop_loss"
                 elif take_price is not None and bar_high >= take_price:
-                    take_hit = True
                     exit_price_raw = take_price
                     exit_reason = "take_profit"
             else:
                 stop_price = entry * (1.0 + cfg.stop_loss_pct) if cfg.stop_loss_pct else None
                 take_price = entry * (1.0 - cfg.take_profit_pct) if cfg.take_profit_pct else None
                 if stop_price is not None and bar_high >= stop_price:
-                    stop_hit = True
                     exit_price_raw = stop_price
                     exit_reason = "stop_loss"
                 elif take_price is not None and bar_low <= take_price:
-                    take_hit = True
                     exit_price_raw = take_price
                     exit_reason = "take_profit"
 
             if exit_price_raw is not None:
                 closed = _close_trade(open_trade, ts, float(exit_price_raw), exit_reason, cfg)
-                equity += float(closed["net_pnl"])
-                trades.append(closed)
-                open_trade = None
-
-        # 3) Execute pending exit at today's open (signal came from previous bar).
-        if open_trade is not None and open_trade.pop("_execute_exit_now", False):
-            if bar_open is not None:
-                reason = open_trade.pop("_pending_exit_reason", "opposite_signal")
-                closed = _close_trade(open_trade, ts, float(bar_open), reason, cfg)
                 equity += float(closed["net_pnl"])
                 trades.append(closed)
                 open_trade = None
