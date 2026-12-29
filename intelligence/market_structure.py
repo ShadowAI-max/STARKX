@@ -21,82 +21,92 @@ def _safe_float(value: Any) -> Optional[float]:
         return None
 
 
+def _prepare_swing_data(df: pd.DataFrame) -> pd.DataFrame:
+    """Return finite, structurally valid candles without relying on unique indices."""
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame()
+    if not {"high", "low"}.issubset(df.columns):
+        return pd.DataFrame()
+    data = df.copy()
+    for column in ("high", "low"):
+        data[column] = pd.to_numeric(data[column], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low"])
+    return data.loc[data["high"] >= data["low"]]
+
+
+def _valid_pivot_settings(left: int, right: int, lookback: int) -> bool:
+    return all(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 1
+        for value in (left, right, lookback)
+    )
+
+
 def _pivot_highs(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
-    highs = df["high"].astype(float)
-    window = left + right + 1
-    if len(df) < window:
-        return pd.Series([False] * len(df), index=df.index)
-    rolling_max = highs.rolling(window=window, center=True).max()
-    # pivot where the center is the max of the window
-    is_pivot = (highs == rolling_max)
-    # exclude edges where rolling is NaN
-    is_pivot = is_pivot.fillna(False)
-    # ensure it's strictly a center pivot by checking left/right
-    result = []
-    values = highs.to_numpy()
-    for i in range(len(values)):
-        if i < left or i + right >= len(values):
-            result.append(False)
-            continue
+    values = df["high"].to_numpy(dtype=float)
+    result = [False] * len(values)
+    for i in range(left, len(values) - right):
         center = values[i]
-        left_ok = all(center >= values[i - j] for j in range(1, left + 1))
-        right_ok = all(center >= values[i + j] for j in range(1, right + 1))
-        # require at least one side strictly less to avoid flat plateaus counting too much
-        strict = any(center > values[i - j] for j in range(1, left + 1)) or any(
-            center > values[i + j] for j in range(1, right + 1)
+        neighbors = list(values[i - left:i]) + list(values[i + 1:i + right + 1])
+        result[i] = bool(
+            all(center >= value for value in neighbors)
+            and any(center > value for value in neighbors)
         )
-        result.append(bool(left_ok and right_ok and strict))
-    return pd.Series(result, index=df.index)
+    return pd.Series(result, index=df.index, dtype=bool)
 
 
 def _pivot_lows(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
-    lows = df["low"].astype(float)
-    window = left + right + 1
-    if len(df) < window:
-        return pd.Series([False] * len(df), index=df.index)
-    values = lows.to_numpy()
-    result = []
-    for i in range(len(values)):
-        if i < left or i + right >= len(values):
-            result.append(False)
-            continue
+    values = df["low"].to_numpy(dtype=float)
+    result = [False] * len(values)
+    for i in range(left, len(values) - right):
         center = values[i]
-        left_ok = all(center <= values[i - j] for j in range(1, left + 1))
-        right_ok = all(center <= values[i + j] for j in range(1, right + 1))
-        strict = any(center < values[i - j] for j in range(1, left + 1)) or any(
-            center < values[i + j] for j in range(1, right + 1)
+        neighbors = list(values[i - left:i]) + list(values[i + 1:i + right + 1])
+        result[i] = bool(
+            all(center <= value for value in neighbors)
+            and any(center < value for value in neighbors)
         )
-        result.append(bool(left_ok and right_ok and strict))
-    return pd.Series(result, index=df.index)
+    return pd.Series(result, index=df.index, dtype=bool)
 
 
-def find_swings(df: pd.DataFrame, left: int = 3, right: int = 3, lookback: int = 120) -> Dict[str, List[Dict[str, Any]]]:
-    """Find recent swing highs/lows from actual OHLCV data."""
-    if df is None or df.empty:
-        return {"swing_highs": [], "swing_lows": []}
-    required = {"high", "low"}
-    if not required.issubset(df.columns):
-        raise ValueError("df must contain high and low columns")
+def find_swings(
+    df: pd.DataFrame,
+    left: int = 3,
+    right: int = 3,
+    lookback: int = 120,
+) -> Dict[str, List[Dict[str, Any]]]:
+    """Find recent swing highs/lows from finite, structurally valid OHLC data."""
+    empty = {"swing_highs": [], "swing_lows": []}
+    if not _valid_pivot_settings(left, right, lookback):
+        return empty
 
-    data = df.tail(max(lookback, left + right + 1)).copy()
-    highs_mask = _pivot_highs(data, left=left, right=right)
-    lows_mask = _pivot_lows(data, left=left, right=right)
+    data = _prepare_swing_data(df)
+    if data.empty:
+        return empty
+
+    data = data.tail(max(lookback, left + right + 1))
+    if len(data) < left + right + 1:
+        return empty
+
+    highs_mask = _pivot_highs(data, left=left, right=right).to_numpy()
+    lows_mask = _pivot_lows(data, left=left, right=right).to_numpy()
 
     swing_highs: List[Dict[str, Any]] = []
-    for idx, is_pivot in highs_mask.items():
-        if bool(is_pivot):
+    swing_lows: List[Dict[str, Any]] = []
+    for position, (is_high, is_low) in enumerate(zip(highs_mask, lows_mask)):
+        timestamp = data.index[position]
+        timestamp_text = (
+            timestamp.isoformat() if hasattr(timestamp, "isoformat")
+            else str(timestamp)
+        )
+        if is_high:
             swing_highs.append({
-                "time": idx.isoformat() if hasattr(idx, "isoformat") else str(idx),
-                "price": round(float(data.loc[idx, "high"]), 6),
+                "time": timestamp_text,
+                "price": round(float(data.iloc[position]["high"]), 6),
                 "type": "high",
             })
-
-    swing_lows: List[Dict[str, Any]] = []
-    for idx, is_pivot in lows_mask.items():
-        if bool(is_pivot):
+        if is_low:
             swing_lows.append({
-                "time": idx.isoformat() if hasattr(idx, "isoformat") else str(idx),
-                "price": round(float(data.loc[idx, "low"]), 6),
+                "time": timestamp_text,
+                "price": round(float(data.iloc[position]["low"]), 6),
                 "type": "low",
             })
 
@@ -105,9 +115,12 @@ def find_swings(df: pd.DataFrame, left: int = 3, right: int = 3, lookback: int =
 
 def _cluster_levels(prices: List[float], tolerance_pct: float = 0.0015) -> List[Dict[str, Any]]:
     """Cluster nearby price levels into support/resistance zones."""
-    if not prices:
+    if not np.isfinite(tolerance_pct) or tolerance_pct < 0:
         return []
-    sorted_prices = sorted(float(p) for p in prices)
+    finite_prices = [float(p) for p in prices if np.isfinite(p)]
+    if not finite_prices:
+        return []
+    sorted_prices = sorted(finite_prices)
     clusters: List[List[float]] = []
     current = [sorted_prices[0]]
     for price in sorted_prices[1:]:
@@ -141,19 +154,40 @@ def detect_support_resistance(
     max_levels: int = 5,
 ) -> Dict[str, Any]:
     """Detect support and resistance levels from swing points and recent price action."""
-    if df is None or df.empty:
-        return {"supports": [], "resistances": [], "nearest_support": None, "nearest_resistance": None}
+    empty = {
+        "supports": [],
+        "resistances": [],
+        "nearest_support": None,
+        "nearest_resistance": None,
+    }
+    if (
+        not _valid_pivot_settings(left, right, lookback)
+        or not isinstance(max_levels, int)
+        or isinstance(max_levels, bool)
+        or max_levels < 1
+        or not np.isfinite(tolerance_pct)
+        or tolerance_pct < 0
+    ):
+        return empty
 
-    swings = find_swings(df, left=left, right=right, lookback=lookback)
-    close = _safe_float(df["close"].iloc[-1])
+    data = _prepare_swing_data(df)
+    if data.empty or "close" not in data.columns:
+        return empty
+    data["close"] = pd.to_numeric(data["close"], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["close"])
+    if data.empty:
+        return empty
+
+    swings = find_swings(data, left=left, right=right, lookback=lookback)
+    close = _safe_float(data["close"].iloc[-1])
     if close is None:
-        return {"supports": [], "resistances": [], "nearest_support": None, "nearest_resistance": None}
+        return empty
 
     high_prices = [s["price"] for s in swings["swing_highs"]]
     low_prices = [s["price"] for s in swings["swing_lows"]]
 
     # Also include recent rolling extremes as context (actual data)
-    recent = df.tail(min(lookback, len(df)))
+    recent = data.tail(min(lookback, len(data)))
     high_prices.append(float(recent["high"].max()))
     low_prices.append(float(recent["low"].min()))
 
@@ -220,8 +254,19 @@ def detect_market_structure(df: pd.DataFrame, lookback: int = 120) -> Dict[str, 
     if not required.issubset(df.columns):
         result["reasons"].append("Missing OHLC columns for structure analysis.")
         return result
+    if not isinstance(lookback, int) or isinstance(lookback, bool) or lookback < 1:
+        result["reasons"].append("Invalid lookback setting for structure analysis.")
+        return result
 
-    swings = find_swings(df, left=3, right=3, lookback=lookback)
+    data = _prepare_swing_data(df)
+    for column in ("close",):
+        data[column] = pd.to_numeric(data[column], errors="coerce") if column in data else np.nan
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["close"])
+    if data.empty:
+        result["reasons"].append("No finite, valid OHLC candles available for structure analysis.")
+        return result
+
+    swings = find_swings(data, left=3, right=3, lookback=lookback)
     highs = swings["swing_highs"][-4:]
     lows = swings["swing_lows"][-4:]
     result["swing_highs"] = highs
@@ -248,7 +293,7 @@ def detect_market_structure(df: pd.DataFrame, lookback: int = 120) -> Dict[str, 
 
     # EMA-based trend context when available (actual calculated values)
     ema_trend = None
-    last = df.iloc[-1]
+    last = data.iloc[-1]
     if all(col in df.columns for col in ["EMA_20", "EMA_50", "EMA_200"]):
         ema20 = _safe_float(last.get("EMA_20"))
         ema50 = _safe_float(last.get("EMA_50"))
@@ -264,7 +309,7 @@ def detect_market_structure(df: pd.DataFrame, lookback: int = 120) -> Dict[str, 
                 result["reasons"].append("EMA stack is mixed.")
     else:
         # fallback: simple close vs rolling means from actual closes
-        closes = df["close"].astype(float)
+        closes = data["close"].astype(float)
         if len(closes) >= 50:
             sma20 = closes.tail(20).mean()
             sma50 = closes.tail(50).mean()
