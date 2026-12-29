@@ -14,9 +14,10 @@ import pandas as pd
 
 def _safe_float(value: Any) -> Optional[float]:
     try:
-        if value is None or (isinstance(value, float) and pd.isna(value)):
+        if value is None:
             return None
-        return float(value)
+        result = float(value)
+        return result if np.isfinite(result) else None
     except (TypeError, ValueError):
         return None
 
