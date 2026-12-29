@@ -507,3 +507,30 @@ def test_network_error_retries_once_then_succeeds(monkeypatch):
 
     assert client._fetch_json("https://example.invalid/chart") == payload
     assert len(calls) == 2
+
+
+
+@pytest.mark.parametrize("dst_transition_date", ["2026-03-08", "2026-11-01"])
+def test_d1_uses_exchange_local_calendar_day_across_dst(dst_transition_date, monkeypatch):
+    from intelligence import independent_gold_data
+
+    exchange_tz = "America/New_York"
+    current_day = pd.Timestamp(dst_transition_date, tz=exchange_tz)
+    next_day = current_day + pd.DateOffset(days=1)
+    fixed_now = (next_day + pd.Timedelta(minutes=30)).to_pydatetime()
+    monkeypatch.setattr(independent_gold_data, "_utc_now", lambda: fixed_now)
+
+    # Sixty daily starts through the current exchange-local day, plus the
+    # next day's still-forming candle. The DST day is 23h in spring / 25h in fall.
+    local_starts = pd.date_range(end=next_day, periods=61, freq="D")
+    timestamps = [int(ts.tz_convert("UTC").timestamp()) for ts in local_starts]
+    closes = [2000.0 + i for i in range(len(timestamps))]
+    payload = _payload(timestamps, closes)
+    payload["chart"]["result"][0]["meta"]["timezone"] = exchange_tz
+
+    client = FakeClient(payload)
+    result = client.get_rates(timeframe="D1", bars=60)
+
+    assert len(result["df"]) == 60
+    assert result["df"].index[-1] == local_starts[-2].tz_convert("UTC")
+    assert local_starts[-1].tz_convert("UTC") not in result["df"].index
