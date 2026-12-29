@@ -184,6 +184,58 @@ class TestIndependentGoldDataClient:
         client = FakeClient(_payload([1, 2], [1, 2]))
         with pytest.raises(IndependentDataError):
             client.get_rates(timeframe="M5")
+    def test_chart_only_m5_excludes_unfinished_candle(self, monkeypatch):
+        from intelligence import independent_gold_data
+
+        fixed_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = int(fixed_now.timestamp())
+        monkeypatch.setattr(independent_gold_data, "_utc_now", lambda: fixed_now)
+        timestamps = list(range(now - 30 * 60, now + 1, 5 * 60))
+        closes = [2000.0 + i for i in range(len(timestamps))]
+        client = FakeClient(_payload(timestamps, closes))
+
+        result = client.get_chart_rates(timeframe="M5", bars=100)
+
+        assert result["metadata"]["chart_only"] is True
+        assert result["metadata"]["timeframe"] == "M5"
+        assert result["metadata"]["source_interval"] == "5m"
+        assert result["df"].index[-1] == pd.Timestamp(now - 5 * 60, unit="s", tz="UTC")
+        assert pd.Timestamp(now, unit="s", tz="UTC") not in result["df"].index
+
+    def test_chart_only_m10_aggregates_only_complete_m5_pairs(self, monkeypatch):
+        from intelligence import independent_gold_data
+
+        fixed_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = int(fixed_now.timestamp())
+        monkeypatch.setattr(independent_gold_data, "_utc_now", lambda: fixed_now)
+        timestamps = list(range(now - 30 * 60, now + 1, 5 * 60))
+        closes = [2000.0 + i for i in range(len(timestamps))]
+        payload = _payload(timestamps, closes)
+        # Remove the 11:45 source candle so that its 10-minute pair is incomplete.
+        missing_index = timestamps.index(now - 15 * 60)
+        quote = payload["chart"]["result"][0]["indicators"]["quote"][0]
+        for key in ("open", "high", "low", "close", "volume"):
+            quote[key][missing_index] = None
+        client = FakeClient(payload)
+
+        result = client.get_chart_rates(timeframe="M10", bars=100)
+        df = result["df"]
+
+        assert result["metadata"]["chart_only"] is True
+        assert result["metadata"]["timeframe"] == "M10"
+        assert result["metadata"]["source_interval"] == "5m"
+        assert len(df) == 2
+        assert pd.Timestamp(now - 20 * 60, unit="s", tz="UTC") in df.index
+        assert pd.Timestamp(now - 10 * 60, unit="s", tz="UTC") not in df.index
+        first = df.loc[pd.Timestamp(now - 30 * 60, unit="s", tz="UTC")]
+        assert first["open"] == 1999.0
+        assert first["close"] == 2002.0
+
+    def test_chart_only_timeframe_rejects_other_intervals(self):
+        client = FakeClient(_payload([1, 2], [1, 2]))
+        with pytest.raises(IndependentDataError, match="M5 or M10"):
+            client.get_chart_rates(timeframe="H1")
+
 
     def test_no_valid_candles_raises(self):
         now = int(datetime.now(timezone.utc).timestamp())
