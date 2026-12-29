@@ -8,6 +8,7 @@ STARKX is a research dashboard for inspecting gold-market data, technical indica
 - **Independent data mode:** Yahoo Finance public chart endpoint using `GC=F` (COMEX gold futures) as a free proxy.
 - **Legacy mode:** Local MetaTrader 5 data adapter for environments that already have a supported MT5 terminal.
 - **Analysis:** OHLC validation, technical indicators, market structure, support/resistance observations, multi-timeframe summaries, data-quality checks, and historical charting.
+- **Chart-only intervals:** M5 and M10 are available for visual inspection in Independent Gold mode. M10 is aggregated from pairs of completed M5 candles; incomplete pairs are omitted. These intervals are not inputs to the multi-timeframe analyst.
 - **Execution:** Disabled. STARKX does not place orders.
 
 ## Important data limitations
@@ -46,7 +47,7 @@ Optional environment variables for the independent feed:
 | `INDEPENDENT_GOLD_MAX_RETRIES` | Retry count | `2` |
 | `INDEPENDENT_GOLD_POLL_SECONDS` | Refresh interval default | `30` |
 
-Supported independent timeframes: `M15`, `H1`, `H4`, and `D1`.
+Supported independent analysis timeframes: `M15`, `H1`, `H4`, and `D1`. Chart-only intervals: `M5` and `M10` (visualization only; not included in analysis).
 
 MT5 configuration variables are optional and documented in `config/settings.py`. Never commit credentials or passwords to the repository. Use environment secrets in the runtime environment.
 
