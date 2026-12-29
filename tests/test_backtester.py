@@ -385,6 +385,39 @@ class TestBacktestMetrics:
         trough_after_peak = min(equities[equities.index(peak):]) if peak in equities else min(equities)
         assert peak >= trough_after_peak
 
+    def test_equity_curve_marks_unrealized_drawdown_while_trade_is_open(self, monkeypatch):
+        df = make_simple_df()
+        # Enter long at 110, then mark an open-position decline at bar 3 close 90.
+        df.loc[df.index[3], "low"] = 89.0
+        df.loc[df.index[3], "close"] = 90.0
+        signals = ["WAIT", "BUY", "WAIT", "WAIT", "WAIT", "WAIT"]
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda history, **k: {
+                "signal": signals[len(history) - 1],
+                "strength": 80,
+                "bias": "BULLISH",
+                "reasons": [],
+                "conflicts": [],
+                "consensus": {},
+            },
+        )
+        cfg = BacktestConfig(
+            initial_capital=1000.0,
+            spread=0.0,
+            commission=0.0,
+            slippage=0.0,
+        )
+
+        report = run_backtest(df, config=cfg)
+        equity = [point["equity"] for point in report["equity_curve"]]
+
+        assert len(equity) == len(df)
+        assert equity[3] == pytest.approx(1000.0 + ((90.0 - 110.0) * (1000.0 / 110.0)))
+        assert report["metrics"]["max_drawdown_pct"] > 15.0
+        assert report["metrics"]["final_equity"] == pytest.approx(equity[-1])
+
     def test_no_trades_metrics_are_zeroed(self, monkeypatch):
         df = make_simple_df()
         monkeypatch.setattr(backtester, "generate_signal",
@@ -399,6 +432,72 @@ class TestBacktestMetrics:
 
 
 class TestStopTakeProfit:
+    def test_long_stop_gap_fills_at_open_not_trigger_price(self, monkeypatch):
+        df = make_simple_df()
+        df.loc[df.index[5], "open"] = 100.0
+        df.loc[df.index[5], "high"] = 106.0
+        df.loc[df.index[5], "low"] = 99.0
+        df.loc[df.index[5], "close"] = 105.0
+        signals = ["WAIT", "BUY", "WAIT", "WAIT", "WAIT", "WAIT"]
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda history, **k: {
+                "signal": signals[len(history) - 1],
+                "strength": 80,
+                "bias": "BULLISH",
+                "reasons": [],
+                "conflicts": [],
+                "consensus": {},
+            },
+        )
+        cfg = BacktestConfig(
+            initial_capital=1000.0,
+            spread=0.0,
+            commission=0.0,
+            slippage=0.0,
+            stop_loss_pct=0.05,
+        )
+
+        trade = run_backtest(df, config=cfg)["trades"][0]
+
+        assert trade["exit_reason"] == "stop_loss_gap"
+        assert trade["exit_time"] == df.index[5]
+        assert trade["exit_price"] == 100.0
+
+    def test_short_stop_gap_fills_at_open_not_trigger_price(self, monkeypatch):
+        df = make_simple_df()
+        df.loc[df.index[3], ["open", "high", "low", "close"]] = [112.0, 114.0, 111.0, 113.0]
+        df.loc[df.index[4], ["open", "high", "low", "close"]] = [113.0, 115.0, 112.0, 114.0]
+        df.loc[df.index[5], ["open", "high", "low", "close"]] = [120.0, 121.0, 119.0, 120.0]
+        signals = ["WAIT", "SELL", "WAIT", "WAIT", "WAIT", "WAIT"]
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda history, **k: {
+                "signal": signals[len(history) - 1],
+                "strength": 80,
+                "bias": "BEARISH",
+                "reasons": [],
+                "conflicts": [],
+                "consensus": {},
+            },
+        )
+        cfg = BacktestConfig(
+            initial_capital=1000.0,
+            spread=0.0,
+            commission=0.0,
+            slippage=0.0,
+            allow_short=True,
+            stop_loss_pct=0.05,
+        )
+
+        trade = run_backtest(df, config=cfg)["trades"][0]
+
+        assert trade["exit_reason"] == "stop_loss_gap"
+        assert trade["exit_time"] == df.index[5]
+        assert trade["exit_price"] == 120.0
+
     def test_stop_loss_exits_long(self, monkeypatch):
         df = make_simple_df()
         # BUY on bar1 -> enter bar2 open 110. Set stop loss 5% => stop at 104.5
