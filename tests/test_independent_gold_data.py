@@ -606,3 +606,30 @@ def test_d1_uses_conservative_utc_fallback_without_valid_timezone(exchange_timez
     )
 
     assert bool(completed.iloc[0]) is False
+
+
+def test_multi_timeframe_stops_after_first_provider_rate_limit():
+    class RateLimited(FakeClient):
+        def __init__(self):
+            super().__init__(_payload([1, 2], [2000.0, 2001.0]))
+            self.requested_timeframes = []
+
+        def get_rates(self, symbol=None, timeframe="H1", bars=None):
+            self.requested_timeframes.append(timeframe)
+            if timeframe == "M15":
+                raise RateLimitDataError("provider returned HTTP 429")
+            raise AssertionError("No request should be sent after a provider rate limit")
+
+    client = RateLimited()
+    result = client.get_rates_multi(
+        timeframes=["M15", "H1", "H4", "D1"],
+        bars=90,
+    )
+
+    assert client.requested_timeframes == ["M15"]
+    assert result["ok"] is False
+    assert result["errors"]["M15"] == "provider returned HTTP 429"
+    assert all(
+        "Skipped because the provider rate-limited" in result["errors"][tf]
+        for tf in ("H1", "H4", "D1")
+    )
