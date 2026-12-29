@@ -33,6 +33,10 @@ On Windows, activate the environment with `.venv\\Scripts\\activate`.
 
 The dashboard opens in a browser at the local Streamlit address printed in the terminal. In the sidebar, select **Independent Gold** to use the free public feed. Click **Run analysis / Refresh now** to request a fresh analysis. Auto-refresh is optional and off by default.
 
+## Deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for the Streamlit Community Cloud setup, private-repository permissions, Python 3.12 configuration, and post-deploy smoke checks. Deployment still requires an authorized account holder to complete the external GitHub/Streamlit authorization and verify the generated live URL.
+
 ## Configuration
 
 Optional environment variables for the independent feed:
