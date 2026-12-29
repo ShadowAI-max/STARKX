@@ -2,9 +2,9 @@
 
 ## Reliability — current priority
 
-- [ ] Wait for and inspect CI run #10 after future-timestamp validation change.
+- [x] Verify future-timestamp and malformed-timestamp handling with successful CI runs #17 and #18.
 - [ ] Audit completed-candle selection: exclude an unfinished current interval consistently across M15/H1/H4/D1.
-- [ ] Verify future timestamp rejection, malformed timestamp handling, timezone normalization, and duplicate/out-of-order candles.
+- [x] Verify future timestamp rejection, malformed timestamp handling, UTC timezone normalization, and duplicate/out-of-order candle handling.
 - [ ] Verify stale data at every timeframe produces a clearly blocked/unavailable report; confirm stale preserved reports cannot be mistaken for current data.
 - [ ] Review retry/backoff and rate-limit behavior; avoid retry storms.
 - [ ] Investigate a free direct spot XAUUSD source. Do not relabel futures or CFD data as spot; document licensing, uptime, delay, and limitations before adoption.
