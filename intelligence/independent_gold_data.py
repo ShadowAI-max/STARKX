@@ -271,11 +271,19 @@ class IndependentGoldDataClient:
         if not isinstance(timestamps, list) or not isinstance(quote, dict):
             raise IndependentDataError("Missing timestamp/quote data from source.")
 
-        opens = quote.get("open", [])
-        highs = quote.get("high", [])
-        lows = quote.get("low", [])
-        closes = quote.get("close", [])
-        volumes = quote.get("volume", [])
+        opens = quote.get("open")
+        highs = quote.get("high")
+        lows = quote.get("low")
+        closes = quote.get("close")
+        volumes = quote.get("volume")
+
+        # OHLC arrays are mandatory; volume is optional metadata. Providers
+        # sometimes return a null volume array for instruments/sessions where
+        # volume is unavailable. Treat that as missing, never as zero.
+        if not all(isinstance(values, list) for values in (opens, highs, lows, closes)):
+            raise IndependentDataError("Missing or invalid OHLC arrays from source.")
+        if not isinstance(volumes, list):
+            volumes = []
 
         rows: List[Dict[str, Any]] = []
         n = min(len(timestamps), len(opens), len(highs), len(lows), len(closes))
