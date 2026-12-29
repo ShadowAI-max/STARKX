@@ -506,6 +506,7 @@ def render_report(report: dict, selected_mode: str) -> None:
                     }
             chart_only = st.session_state.get("starkx_chart_only_result") or {}
             if chart_tf != "Report timeframe":
+                chart_df = None
                 requested_tf = chart_tf.split(" ")[0]
                 if chart_only.get("timeframe") == requested_tf and chart_only.get("df") is not None:
                     chart_df = chart_only["df"]
@@ -522,7 +523,7 @@ def render_report(report: dict, selected_mode: str) -> None:
         else:
             fig = go.Figure()
             fig.add_trace(go.Candlestick(x=chart_df.index, open=chart_df["open"], high=chart_df["high"], low=chart_df["low"], close=chart_df["close"], name="Observed price"))
-            if chart_tf == "REPORT":
+            if chart_tf == "Report timeframe":
                 from analysis.indicators import calculate_indicators
                 d2 = calculate_indicators(chart_df.copy())
                 for col in ["EMA_20", "EMA_50", "EMA_200"]:
