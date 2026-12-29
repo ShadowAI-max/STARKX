@@ -31,8 +31,8 @@ def _prepare_swing_data(df: pd.DataFrame) -> pd.DataFrame:
     data = df.copy()
     for column in ("high", "low"):
         data[column] = pd.to_numeric(data[column], errors="coerce")
-    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low"])
-    return data.loc[data["high"] >= data["low"]]
+    # Keep invalid rows in place: they are gaps, not candles to skip over.
+    return data.replace([np.inf, -np.inf], np.nan)
 
 
 def _valid_pivot_settings(left: int, right: int, lookback: int) -> bool:
@@ -65,8 +65,13 @@ def _has_valid_latest_candle(df: pd.DataFrame) -> bool:
 
 def _pivot_highs(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
     values = df["high"].to_numpy(dtype=float)
+    lows = df["low"].to_numpy(dtype=float)
+    valid = np.isfinite(values) & np.isfinite(lows) & (values >= lows)
     result = [False] * len(values)
     for i in range(left, len(values) - right):
+        window = slice(i - left, i + right + 1)
+        if not valid[window].all():
+            continue
         center = values[i]
         neighbors = list(values[i - left:i]) + list(values[i + 1:i + right + 1])
         result[i] = bool(
@@ -78,8 +83,13 @@ def _pivot_highs(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
 
 def _pivot_lows(df: pd.DataFrame, left: int = 3, right: int = 3) -> pd.Series:
     values = df["low"].to_numpy(dtype=float)
+    highs = df["high"].to_numpy(dtype=float)
+    valid = np.isfinite(values) & np.isfinite(highs) & (highs >= values)
     result = [False] * len(values)
     for i in range(left, len(values) - right):
+        window = slice(i - left, i + right + 1)
+        if not valid[window].all():
+            continue
         center = values[i]
         neighbors = list(values[i - left:i]) + list(values[i + 1:i + right + 1])
         result[i] = bool(
@@ -198,7 +208,7 @@ def detect_support_resistance(
     if data.empty or "close" not in data.columns:
         return empty
     data["close"] = pd.to_numeric(data["close"], errors="coerce")
-    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["close"])
+    data = data.replace([np.inf, -np.inf], np.nan)
     if data.empty:
         return empty
 
@@ -212,8 +222,14 @@ def detect_support_resistance(
 
     # Also include recent rolling extremes as context (actual data)
     recent = data.tail(min(lookback, len(data)))
-    high_prices.append(float(recent["high"].max()))
-    low_prices.append(float(recent["low"].min()))
+    valid_recent = recent.loc[
+        np.isfinite(recent["high"])
+        & np.isfinite(recent["low"])
+        & (recent["high"] >= recent["low"])
+    ]
+    if not valid_recent.empty:
+        high_prices.append(float(valid_recent["high"].max()))
+        low_prices.append(float(valid_recent["low"].min()))
 
     resistance_levels = _cluster_levels(high_prices, tolerance_pct=tolerance_pct)
     support_levels = _cluster_levels(low_prices, tolerance_pct=tolerance_pct)
@@ -287,9 +303,8 @@ def detect_market_structure(df: pd.DataFrame, lookback: int = 120) -> Dict[str, 
         return result
 
     data = _prepare_swing_data(df)
-    for column in ("close",):
-        data[column] = pd.to_numeric(data[column], errors="coerce") if column in data else np.nan
-    data = data.replace([np.inf, -np.inf], np.nan).dropna(subset=["close"])
+    data["close"] = pd.to_numeric(data["close"], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan)
     if data.empty:
         result["reasons"].append("No finite, valid OHLC candles available for structure analysis.")
         return result
@@ -337,7 +352,7 @@ def detect_market_structure(df: pd.DataFrame, lookback: int = 120) -> Dict[str, 
                 result["reasons"].append("EMA stack is mixed.")
     else:
         # fallback: simple close vs rolling means from actual closes
-        closes = data["close"].astype(float)
+        closes = data["close"].dropna().astype(float)
         if len(closes) >= 50:
             sma20 = closes.tail(20).mean()
             sma50 = closes.tail(50).mean()
