@@ -67,3 +67,62 @@ class TestMarketStructure:
         assert res["trend"] == "NEUTRAL"
         sr = detect_support_resistance(pd.DataFrame())
         assert sr["supports"] == []
+
+
+    def test_find_swings_handles_duplicate_timestamps(self):
+        df = make_df([100, 101, 103, 101, 100, 102, 104, 102, 99])
+        df.index = [df.index[0]] * len(df)
+
+        swings = find_swings(df, left=1, right=1, lookback=20)
+
+        assert swings["swing_highs"]
+        assert all("price" in swing for swing in swings["swing_highs"])
+
+    def test_find_swings_ignores_non_finite_and_invalid_candles(self):
+        df = make_df([100, 102, 101, 104, 100, 103, 99, 102, 100])
+        df.iloc[3, df.columns.get_loc("high")] = float("inf")
+        df.iloc[5, df.columns.get_loc("low")] = float("nan")
+        df.iloc[7, df.columns.get_loc("high")] = 1.0
+
+        swings = find_swings(df, left=1, right=1, lookback=20)
+
+        assert all(pd.notna(item["price"]) for item in swings["swing_highs"])
+        assert all(pd.notna(item["price"]) for item in swings["swing_lows"])
+
+    def test_find_swings_rejects_invalid_pivot_settings(self):
+        df = make_df([100, 102, 101, 104, 100, 103, 99, 102, 100])
+
+        assert find_swings(df, left=0) == {
+            "swing_highs": [], "swing_lows": []
+        }
+        assert find_swings(df, right=-1) == {
+            "swing_highs": [], "swing_lows": []
+        }
+
+    def test_support_resistance_rejects_non_finite_latest_close(self):
+        df = make_df([100, 102, 101, 104, 100, 103, 99, 102, 100])
+        df["close"] = df["close"].astype(float)
+        df.iloc[-1, df.columns.get_loc("close")] = float("inf")
+
+        result = detect_support_resistance(df, left=1, right=1)
+
+        assert result["supports"] == []
+        assert result["resistances"] == []
+        assert "reference_close" not in result
+
+    def test_market_structure_handles_non_finite_latest_candle(self):
+        df = make_df([100, 102, 101, 104, 100, 103, 99, 102, 100])
+        df.iloc[-1, df.columns.get_loc("close")] = float("nan")
+
+        result = detect_market_structure(df)
+
+        assert result["trend"] == "NEUTRAL"
+        assert "Latest candle is missing or invalid" in result["reasons"][0]
+
+    def test_find_swings_does_not_bridge_invalid_candle_gaps(self):
+        df = make_df([100, 110, 100, 100, 100])
+        df.iloc[2, df.columns.get_loc("high")] = float("nan")
+
+        swings = find_swings(df, left=1, right=1, lookback=20)
+
+        assert swings["swing_highs"] == []
