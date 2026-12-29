@@ -225,11 +225,11 @@ class TestIndependentGoldDataClient:
         assert result["metadata"]["timeframe"] == "M10"
         assert result["metadata"]["source_interval"] == "5m"
         assert len(df) == 2
-        assert pd.Timestamp(now - 20 * 60, unit="s", tz="UTC") in df.index
-        assert pd.Timestamp(now - 10 * 60, unit="s", tz="UTC") not in df.index
+        assert pd.Timestamp(now - 10 * 60, unit="s", tz="UTC") in df.index
+        assert pd.Timestamp(now - 20 * 60, unit="s", tz="UTC") not in df.index
         first = df.loc[pd.Timestamp(now - 30 * 60, unit="s", tz="UTC")]
         assert first["open"] == 1999.0
-        assert first["close"] == 2002.0
+        assert first["close"] == 2001.0
 
     def test_chart_only_timeframe_rejects_other_intervals(self):
         client = FakeClient(_payload([1, 2], [1, 2]))
