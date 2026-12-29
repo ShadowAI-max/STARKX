@@ -147,6 +147,39 @@ class TestIndependentGoldDataClient:
         client = FakeClient(_payload(ts, closes))
         with pytest.raises(IndependentDataError, match="Future candle timestamp"):
             client.get_rates(timeframe="H1", bars=70)
+    def test_parser_sorts_out_of_order_candles_and_keeps_last_duplicate(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        timestamps = [now - 7200, now - 3600, now - 7200, now]
+        payload = _payload(timestamps, [2000.0, 2001.0, 2002.0, 2003.0])
+
+        client = FakeClient(payload)
+        df = client._parse_chart_payload(payload, "H1")
+
+        assert df.index.is_monotonic_increasing
+        assert df.index.is_unique
+        assert len(df) == 3
+        # The provider's last occurrence for a duplicate timestamp is retained.
+        assert float(df.loc[pd.Timestamp(now - 7200, unit="s", tz="UTC"), "close"]) == 2002.0
+
+    def test_candle_closing_exactly_now_is_included_but_partial_candle_is_excluded(self, monkeypatch):
+        from intelligence import independent_gold_data
+
+        fixed_now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = int(fixed_now.timestamp())
+        monkeypatch.setattr(independent_gold_data, "_utc_now", lambda: fixed_now)
+
+        # Sixty completed H1 candles, including one ending exactly at now,
+        # plus a newer provider row that is still forming.
+        timestamps = list(range(now - 60 * 3600, now, 3600)) + [now - 1]
+        closes = [2000.0 + i for i in range(len(timestamps))]
+        client = FakeClient(_payload(timestamps, closes))
+
+        result = client.get_rates(timeframe="H1", bars=60)
+
+        assert len(result["df"]) == 60
+        assert result["df"].index[-1] == pd.Timestamp(now - 3600, unit="s", tz="UTC")
+        assert pd.Timestamp(now - 1, unit="s", tz="UTC") not in result["df"].index
+
     def test_unsupported_timeframe_raises(self):
         client = FakeClient(_payload([1, 2], [1, 2]))
         with pytest.raises(IndependentDataError):
