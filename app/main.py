@@ -45,6 +45,18 @@ st.markdown(
 .block-title {font-size: 0.85rem; letter-spacing: 0.08em; color:#a0a7b4; text-transform: uppercase;}
 .small-note {color:#a0a7b4; font-size:0.9rem;}
 .warn-box {border:1px solid #6b4f00; background:#2a2108; padding:0.75rem 1rem; border-radius:8px;}
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {min-width:0;}
+[data-testid="stDataFrame"], [data-testid="stPlotlyChart"] {max-width:100%; min-width:0;}
+@media (max-width: 768px) {
+  [data-testid="stHorizontalBlock"] {flex-direction:column; align-items:stretch; gap:0.5rem;}
+  [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+    width:100% !important; min-width:100% !important; flex:1 1 100% !important;
+  }
+  [data-testid="stMetric"] {padding:0.45rem 0.55rem;}
+  [data-testid="stMetricValue"] {font-size:1.25rem;}
+  [data-testid="stPlotlyChart"] {overflow-x:auto;}
+  .block-container {padding-left:0.85rem; padding-right:0.85rem;}
+}
 </style>
 """,
     unsafe_allow_html=True,
