@@ -101,6 +101,19 @@ class TestIndependentGoldDataClient:
         )
         assert result["metadata"]["bars_received"] == 60
 
+    def test_skips_malformed_timestamps_without_discarding_valid_candles(self):
+        now = int(datetime.now(timezone.utc).timestamp())
+        timestamps = [now - 3 * 3600, "not-a-timestamp", now - 3600]
+        payload = _payload(timestamps, [2000.0, 2001.0, 2002.0])
+
+        client = FakeClient(payload)
+        df = client._parse_chart_payload(payload, "H1")
+
+        assert len(df) == 2
+        assert df["close"].tolist() == [2000.0, 2002.0]
+        assert df.index.is_monotonic_increasing
+        assert df.index.tz is not None
+
     def test_skips_missing_ohlc_rows_without_fabrication(self):
         now = int(datetime.now(timezone.utc).timestamp())
         ts = list(range(now - 3600 * 70, now, 3600))[:70]
