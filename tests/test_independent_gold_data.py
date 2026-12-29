@@ -427,3 +427,83 @@ def test_negative_volume_is_rejected():
 
     assert len(df) == 2
     assert (df["volume"].dropna() >= 0).all()
+
+
+
+class _FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def test_http_503_retries_with_bounded_linear_backoff(monkeypatch):
+    payload = {"chart": {"result": [{"ok": True}], "error": None}}
+    body = json.dumps(payload).encode("utf-8")
+    client = IndependentGoldDataClient(
+        IndependentGoldDataSettings(max_retries=2, retry_backoff_seconds=0.25)
+    )
+    calls = []
+    sleeps = []
+
+    def flaky_urlopen(*args, **kwargs):
+        calls.append(1)
+        if len(calls) < 3:
+            raise FakeHttpError(503, b"Service Unavailable")
+        return _FakeResponse(body)
+
+    monkeypatch.setattr(urllib.request, "urlopen", flaky_urlopen)
+    monkeypatch.setattr("intelligence.independent_gold_data.time.sleep", sleeps.append)
+
+    result = client._fetch_json("https://example.invalid/chart")
+
+    assert result == payload
+    assert len(calls) == 3
+    assert sleeps == [0.25, 0.5]
+
+
+def test_http_503_retry_exhaustion_stops_at_configured_attempt_limit(monkeypatch):
+    client = IndependentGoldDataClient(
+        IndependentGoldDataSettings(max_retries=2, retry_backoff_seconds=0)
+    )
+    calls = []
+
+    def always_unavailable(*args, **kwargs):
+        calls.append(1)
+        raise FakeHttpError(503, b"Service Unavailable")
+
+    monkeypatch.setattr(urllib.request, "urlopen", always_unavailable)
+    monkeypatch.setattr("intelligence.independent_gold_data.time.sleep", lambda _: None)
+
+    with pytest.raises(TemporaryDataError, match="temporarily unavailable"):
+        client._fetch_json("https://example.invalid/chart")
+
+    assert len(calls) == 3
+
+
+def test_network_error_retries_once_then_succeeds(monkeypatch):
+    payload = {"chart": {"result": [{"ok": True}], "error": None}}
+    body = json.dumps(payload).encode("utf-8")
+    client = IndependentGoldDataClient(
+        IndependentGoldDataSettings(max_retries=1, retry_backoff_seconds=0)
+    )
+    calls = []
+
+    def flaky_urlopen(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.URLError("temporary network issue")
+        return _FakeResponse(body)
+
+    monkeypatch.setattr(urllib.request, "urlopen", flaky_urlopen)
+    monkeypatch.setattr("intelligence.independent_gold_data.time.sleep", lambda _: None)
+
+    assert client._fetch_json("https://example.invalid/chart") == payload
+    assert len(calls) == 2
