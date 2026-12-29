@@ -118,3 +118,11 @@ class TestMarketStructure:
 
         assert result["trend"] == "NEUTRAL"
         assert "Latest candle is missing or invalid" in result["reasons"][0]
+
+    def test_find_swings_does_not_bridge_invalid_candle_gaps(self):
+        df = make_df([100, 110, 100, 100, 100])
+        df.iloc[2, df.columns.get_loc("high")] = float("nan")
+
+        swings = find_swings(df, left=1, right=1, lookback=20)
+
+        assert swings["swing_highs"] == []
