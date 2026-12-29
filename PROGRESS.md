@@ -5,8 +5,7 @@ Updated: 2026-12-29
 ## Repository and verified baseline
 
 - Active repository: `ShadowAI-max/STARKX`, branch `main` (private).
-- Latest verified feature CI: run #61 (PR #4 merge ref), Python 3.12, **281 passed, 1 skipped** in 2.02s; compileall and the full test suite succeeded. Main push CI run #62 is still pending.
-- Latest merged main commit: `ae77bdeb502e37784d4e5cb8b0fe0068f962e133`.
+- Verified main CI after all current code changes: run #62, Python 3.12, **281 passed, 1 skipped** in 3.52s; compileall and the full test suite succeeded. Later commits in this audit only synchronize documentation.
 - App: Python / Streamlit; gold-only market research dashboard.
 - Independent Gold uses Yahoo Finance `GC=F` (COMEX gold futures) as a proxy. It is not exact spot XAUUSD or verified real-time Exness pricing.
 - No public deployment URL or verified installable PWA exists yet.
@@ -22,7 +21,7 @@ Updated: 2026-12-29
 - HTTP 429 is not retried. Temporary HTTP 503 and network failures use bounded retry/backoff, with exhaustion tests.
 - Failed refreshes cannot present a preserved old report as fresh: stale reports are marked unavailable, old signals are neutralized, and old price levels are cleared.
 - Historical simulation now executes scheduled next-bar exits before intrabar checks, preserves pending exits when the open is missing, fills stop gaps at the observed open, and marks open positions to the bar close for drawdown calculations.
-- Regression coverage for the merged M5/M10 and backtest fixes passed in CI run #61: **281 passed, 1 skipped**. Cost assumptions remain unverified; broader strategy validation is still open.
+- Regression coverage for the merged M5/M10 and backtest fixes passed on main in CI run #62: **281 passed, 1 skipped**. Cost assumptions remain unverified; broader strategy validation is still open.
 
 ## Current product work
 
