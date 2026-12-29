@@ -15,18 +15,18 @@
 
 ## Analysis and research
 
-- [ ] Audit existing EMA, RSI, MACD, ATR, Bollinger, ADX, support/resistance, market structure, and multi-timeframe calculations before extending.
+- [x] Add deterministic RSI/ATR warm-up, flat/rising/falling RSI edge cases, MACD consistency, Bollinger ordering, and mandatory OHLC validation tests (CI run #51).\n- [ ] Complete a broader audit of ADX, support/resistance, market structure, and multi-timeframe calculations before extending.
 - [ ] Add session-hours context as descriptive metadata only, with timezone/DST regression tests.
 - [ ] Audit backtests for look-ahead bias, candle-close timing, spread, slippage, fees, and out-of-sample separation.
 - [ ] Report drawdowns and losing periods honestly; do not imply profitability.
 
 ## Product and release
 
-- [x] Add initial narrow-screen CSS layout rules and source regression coverage; awaiting CI and real-device verification.
+- [x] Add narrow-screen CSS layout rules and source regression coverage (CI run #51); real-device verification remains open.
 - [ ] Verify the mobile layout on an actual phone/browser viewport and check chart/table usability.
-- [ ] Evaluate free hosting and PWA installability separately; Streamlit alone is not a verified installable PWA.
+- [x] Document Streamlit Community Cloud deployment prerequisites and smoke checks in DEPLOYMENT.md. Actual deployment and live URL verification remain open.\n- [ ] Evaluate PWA installability separately; Streamlit alone is not a verified installable PWA.
 - [ ] Evaluate secure authentication and deployment secrets management.
-- [ ] Evaluate non-trading data/status alerts.
+- [ ] Evaluate non-trading data/status alerts.\n- [x] Escape provider/report-derived text before rendering it in custom dashboard HTML (CI run #51).
 - [ ] Add deployment smoke tests and document the live URL only after deployment.
 
 ## Fixed scope constraints
