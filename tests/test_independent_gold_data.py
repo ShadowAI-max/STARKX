@@ -256,6 +256,23 @@ def test_http_429_maps_to_rate_limit_error(monkeypatch):
         client.get_rates(timeframe="H1", bars=60)
 
 
+def test_http_429_is_not_retried_even_when_retries_are_configured(monkeypatch):
+    client = IndependentGoldDataClient(
+        IndependentGoldDataSettings(max_retries=3, retry_backoff_seconds=0)
+    )
+    calls = []
+
+    def raise_429(*args, **kwargs):
+        calls.append(1)
+        raise FakeHttpError(429, b"Too Many Requests")
+
+    monkeypatch.setattr(urllib.request, "urlopen", raise_429)
+    with pytest.raises(RateLimitDataError):
+        client.get_rates(timeframe="H1", bars=60)
+
+    assert len(calls) == 1
+
+
 def test_http_503_maps_to_temporary_error(monkeypatch):
     client = IndependentGoldDataClient(IndependentGoldDataSettings(max_retries=0))
 
