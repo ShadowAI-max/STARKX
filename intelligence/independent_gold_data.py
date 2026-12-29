@@ -422,13 +422,13 @@ class IndependentGoldDataClient:
         if newest_dt.tzinfo is None:
             newest_dt = newest_dt.replace(tzinfo=timezone.utc)
         if (now - newest_dt.astimezone(timezone.utc)).total_seconds() < -60:
-            raise IndependentDataError("Future candle timestamp detected for chart-only M5 data.")
+            raise IndependentDataError("Future candle timestamp detected for M5 data.")
 
         # Yahoo timestamps identify candle starts. Only closed 5-minute candles
         # are eligible for either chart interval.
         df = df.loc[(df.index + pd.to_timedelta(5 * 60, unit="s")) <= pd.Timestamp(now)].copy()
         if df.empty:
-            raise IndependentDataError("No completed M5 candles are available for chart display.")
+            raise IndependentDataError("No completed M5 candles are available.")
 
         if tf == "M10":
             grouped = df.resample("10min", origin="epoch", label="left", closed="left")
@@ -462,12 +462,17 @@ class IndependentGoldDataClient:
             "timeframe": tf,
             "source_interval": "5m",
             "range": mapped["range"],
+            "bars_requested": count,
             "bars_received": len(df),
+            "fetched_at": _iso(now),
             "last_candle_time": _iso(last_ts.to_pydatetime()),
             "age_seconds": age_seconds,
             "max_age_seconds": max_age,
             "is_stale": is_stale,
             "data_quality_status": "STALE" if is_stale else "FRESH",
+            "is_live_source": False,
+            "price_type": "gold_futures_proxy",
+            "source_meta": self._meta_from_payload(payload),
             "limitations": [
                 (
                     "Analysis-eligible interval when explicitly requested."
