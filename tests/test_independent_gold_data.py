@@ -534,3 +534,24 @@ def test_d1_uses_exchange_local_calendar_day_across_dst(dst_transition_date, mon
     assert len(result["df"]) == 60
     assert result["df"].index[-1] == local_starts[-2].tz_convert("UTC")
     assert local_starts[-1].tz_convert("UTC") not in result["df"].index
+
+
+
+@pytest.mark.parametrize("exchange_timezone", [None, "Not/A_Real_Zone"])
+def test_d1_uses_conservative_utc_fallback_without_valid_timezone(exchange_timezone):
+    from intelligence.independent_gold_data import _completed_candle_mask
+
+    # During New York's spring DST transition, local midnight-to-midnight is
+    # only 23 hours. Without valid timezone metadata, retain the conservative
+    # 24-hour UTC rule rather than assuming the shorter local session is closed.
+    index = pd.DatetimeIndex([pd.Timestamp("2026-03-08 05:00:00", tz="UTC")])
+    fixed_now = datetime(2026, 3, 9, 4, 30, tzinfo=timezone.utc)
+
+    completed = _completed_candle_mask(
+        index=index,
+        timeframe="D1",
+        now=fixed_now,
+        exchange_timezone=exchange_timezone,
+    )
+
+    assert bool(completed.iloc[0]) is False
