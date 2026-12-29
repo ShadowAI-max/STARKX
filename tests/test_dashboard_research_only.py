@@ -22,3 +22,12 @@ def test_dashboard_has_narrow_screen_layout_rules():
     assert '[data-testid="stHorizontalBlock"]' in source
     assert "min-width:100%" in source
     assert "No trade execution" in source
+
+
+def test_dashboard_raw_report_hides_action_fields():
+    source = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'hidden_fields = {"chart", "signal", "trade_plan", "confidence"}' in source
+    assert "if k not in hidden_fields" in source
