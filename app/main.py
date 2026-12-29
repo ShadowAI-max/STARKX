@@ -7,6 +7,7 @@ if PROJECT_ROOT in sys.path:
 sys.path.insert(0, PROJECT_ROOT)
 
 import time
+from html import escape as html_escape
 from datetime import datetime, timezone
 
 import streamlit as st
@@ -311,6 +312,11 @@ def _signal_color(signal: str) -> str:
     return signal_badge(signal)
 
 
+def _html_text(value) -> str:
+    """Escape provider/report values before placing them in HTML markup."""
+    return html_escape(str(value if value is not None else "N/A"), quote=True)
+
+
 def _fmt_price(v):
     if v is None:
         return "N/A"
@@ -431,7 +437,7 @@ def render_report(report: dict, selected_mode: str) -> None:
     st.markdown("### Educational Market Context")
     st.metric("Observed structure trend", market_context)
     st.markdown(
-        f"<div class='small-note'>Primary timeframe: {report.get('primary_timeframe')} | Price basis: {report.get('price_source')} | Timestamp: {report.get('timestamp') or report.get('analyzed_at')}</div>",
+        f"<div class='small-note'>Primary timeframe: {_html_text(report.get('primary_timeframe'))} | Price basis: {_html_text(report.get('price_source'))} | Timestamp: {_html_text(report.get('timestamp') or report.get('analyzed_at'))}</div>",
         unsafe_allow_html=True,
     )
 
