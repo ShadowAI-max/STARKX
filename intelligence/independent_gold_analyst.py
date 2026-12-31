@@ -60,16 +60,95 @@ def _pip_size(symbol: str) -> float:
     return 0.0001
 
 
+def _select_smc_entry_reference(
+    signal: str,
+    close: float,
+    atr: Optional[float],
+    smart_money: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Choose the nearest nearby supportive FVG/OB retest zone, if one exists."""
+    if signal not in {"BUY", "SELL"}:
+        return {"entry_price": close, "entry_type": "NO_TRADE", "zone_low": None, "zone_high": None, "zone_source": None}
+
+    max_distance = (atr * 2.0) if atr is not None and atr > 0 else close * 0.005
+    expected = "BULLISH" if signal == "BUY" else "BEARISH"
+    candidates: List[Dict[str, Any]] = []
+    smart_money = smart_money or {}
+    fvg = smart_money.get("fair_value_gaps") or {}
+    blocks = smart_money.get("order_blocks") or {}
+
+    for item in (fvg.get("bullish_gaps") or []) + (fvg.get("bearish_gaps") or []):
+        if item.get("direction") != expected or item.get("status") not in {"OPEN", "PARTIALLY_FILLED"}:
+            continue
+        lower = _safe_float(item.get("lower"))
+        upper = _safe_float(item.get("upper"))
+        if lower is None or upper is None or lower <= 0 or upper <= lower:
+            continue
+        if signal == "BUY" and lower <= close:
+            distance = max(0.0, close - upper)
+        elif signal == "SELL" and upper >= close:
+            distance = max(0.0, lower - close)
+        else:
+            continue
+        if distance <= max_distance:
+            candidates.append({
+                "distance": distance,
+                "priority": 0,
+                "entry_type": "FVG_RETEST_REFERENCE",
+                "zone_low": lower,
+                "zone_high": upper,
+                "zone_source": "Fair Value Gap",
+            })
+
+    for item in (blocks.get("bullish_order_blocks") or []) + (blocks.get("bearish_order_blocks") or []):
+        if item.get("direction") != expected or item.get("status") != "UNMITIGATED":
+            continue
+        lower = _safe_float(item.get("lower"))
+        upper = _safe_float(item.get("upper"))
+        if lower is None or upper is None or lower <= 0 or upper <= lower:
+            continue
+        if signal == "BUY" and lower <= close:
+            distance = max(0.0, close - upper)
+        elif signal == "SELL" and upper >= close:
+            distance = max(0.0, lower - close)
+        else:
+            continue
+        if distance <= max_distance:
+            candidates.append({
+                "distance": distance,
+                "priority": 1,
+                "entry_type": "ORDER_BLOCK_RETEST_REFERENCE",
+                "zone_low": lower,
+                "zone_high": upper,
+                "zone_source": "Order Block",
+            })
+
+    if not candidates:
+        return {
+            "entry_price": close,
+            "entry_type": "LATEST_CLOSE_REFERENCE",
+            "zone_low": None,
+            "zone_high": None,
+            "zone_source": None,
+        }
+
+    selected = min(candidates, key=lambda item: (item["distance"], item["priority"]))
+    selected["entry_price"] = (selected["zone_low"] + selected["zone_high"]) / 2.0
+    return selected
+
+
 def calculate_trade_plan(
     signal_result: Dict[str, Any],
     analyzed_df: pd.DataFrame,
     symbol: str,
     structure: Optional[Dict[str, Any]] = None,
     sr: Optional[Dict[str, Any]] = None,
+    smart_money: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Calculate hypothetical entry/SL/TP levels from actual analyzed data.
+    """Calculate hypothetical entry/SL/TP references from observed OHLCV data.
 
-    Research-only output. No execution.
+    A nearby supportive FVG or unmitigated order-block zone may be used as a
+    retest reference. Otherwise the latest close is used. Research only; no execution.
     """
     signal = signal_result.get("signal", "WAIT")
     snapshot = signal_result.get("snapshot", {}) or {}
@@ -87,6 +166,10 @@ def calculate_trade_plan(
     pip = _pip_size(symbol)
     risk_distance = atr if (atr is not None and atr > 0) else close * 0.002
     risk_distance = max(risk_distance, pip)
+    entry_reference = _select_smc_entry_reference(signal, close, atr, smart_money)
+    entry = _safe_float(entry_reference.get("entry_price")) or close
+    zone_low = _safe_float(entry_reference.get("zone_low"))
+    zone_high = _safe_float(entry_reference.get("zone_high"))
 
     nearest_support = (sr or {}).get("nearest_support", {}) or {}
     nearest_resistance = (sr or {}).get("nearest_resistance", {}) or {}
@@ -97,8 +180,11 @@ def calculate_trade_plan(
         "status": "OK",
         "signal": signal,
         "is_hypothetical": True,
-        "entry_type": "MARKET_ON_CONFIRMATION",
-        "entry_price": round(close, 6),
+        "entry_type": entry_reference["entry_type"],
+        "entry_price": round(entry, 6),
+        "entry_zone_low": round(zone_low, 6) if zone_low is not None else None,
+        "entry_zone_high": round(zone_high, 6) if zone_high is not None else None,
+        "entry_zone_source": entry_reference.get("zone_source"),
         "risk_distance": round(risk_distance, 6),
         "stop_loss": None,
         "take_profit": None,
@@ -106,44 +192,52 @@ def calculate_trade_plan(
         "risk_reward_1": None,
         "risk_reward_2": None,
         "atr_14": round(atr, 6) if atr is not None else None,
-        "basis": "Derived from latest observed close, ATR(14), and nearest observed support/resistance.",
+        "basis": (
+            "Nearest nearby supportive FVG/order-block retest zone, ATR(14), and observed support/resistance."
+            if zone_low is not None
+            else "Latest observed candle close, ATR(14), and observed support/resistance; no nearby supportive SMC zone qualified."
+        ),
         "notes": [],
     }
 
     if signal == "BUY":
-        sl_candidate = close - (risk_distance * 1.2)
-        if support_price is not None and support_price < close:
+        sl_candidate = entry - (risk_distance * 1.2)
+        if zone_low is not None:
+            sl_candidate = min(sl_candidate, zone_low - max(pip * 0.5, risk_distance * 0.1))
+        if support_price is not None and support_price < entry:
             sl_candidate = min(sl_candidate, support_price - (pip * 0.5))
-        if sl_candidate >= close:
-            sl_candidate = close - risk_distance
-        risk = close - sl_candidate
-        tp1 = close + (risk * 1.5)
-        tp2 = close + (risk * 2.0)
-        if resistance_price is not None and resistance_price > close:
+        if sl_candidate >= entry:
+            sl_candidate = entry - risk_distance
+        risk = entry - sl_candidate
+        tp1 = entry + (risk * 1.5)
+        tp2 = entry + (risk * 2.0)
+        if resistance_price is not None and resistance_price > entry:
             plan["notes"].append(f"Nearest observed resistance: {resistance_price:.6f}.")
         plan["stop_loss"] = round(sl_candidate, 6)
         plan["take_profit"] = round(tp1, 6)
         plan["take_profit_2"] = round(tp2, 6)
-        plan["risk_reward_1"] = round((tp1 - close) / risk, 3) if risk > 0 else None
-        plan["risk_reward_2"] = round((tp2 - close) / risk, 3) if risk > 0 else None
-        plan["notes"].append("BUY plan is hypothetical and based on observed data only.")
+        plan["risk_reward_1"] = round((tp1 - entry) / risk, 3) if risk > 0 else None
+        plan["risk_reward_2"] = round((tp2 - entry) / risk, 3) if risk > 0 else None
+        plan["notes"].append("BUY plan is hypothetical; wait for the referenced zone retest/confirmation when an SMC zone is shown.")
     elif signal == "SELL":
-        sl_candidate = close + (risk_distance * 1.2)
-        if resistance_price is not None and resistance_price > close:
+        sl_candidate = entry + (risk_distance * 1.2)
+        if zone_high is not None:
+            sl_candidate = max(sl_candidate, zone_high + max(pip * 0.5, risk_distance * 0.1))
+        if resistance_price is not None and resistance_price > entry:
             sl_candidate = max(sl_candidate, resistance_price + (pip * 0.5))
-        if sl_candidate <= close:
-            sl_candidate = close + risk_distance
-        risk = sl_candidate - close
-        tp1 = close - (risk * 1.5)
-        tp2 = close - (risk * 2.0)
-        if support_price is not None and support_price < close:
+        if sl_candidate <= entry:
+            sl_candidate = entry + risk_distance
+        risk = sl_candidate - entry
+        tp1 = entry - (risk * 1.5)
+        tp2 = entry - (risk * 2.0)
+        if support_price is not None and support_price < entry:
             plan["notes"].append(f"Nearest observed support: {support_price:.6f}.")
         plan["stop_loss"] = round(sl_candidate, 6)
         plan["take_profit"] = round(tp1, 6)
         plan["take_profit_2"] = round(tp2, 6)
-        plan["risk_reward_1"] = round((close - tp1) / risk, 3) if risk > 0 else None
-        plan["risk_reward_2"] = round((close - tp2) / risk, 3) if risk > 0 else None
-        plan["notes"].append("SELL plan is hypothetical and based on observed data only.")
+        plan["risk_reward_1"] = round((entry - tp1) / risk, 3) if risk > 0 else None
+        plan["risk_reward_2"] = round((entry - tp2) / risk, 3) if risk > 0 else None
+        plan["notes"].append("SELL plan is hypothetical; wait for the referenced zone retest/confirmation when an SMC zone is shown.")
     else:
         plan["entry_type"] = "NO_TRADE"
         plan["notes"].append("WAIT signal: no trade plan. Stand aside until evidence aligns.")
@@ -152,6 +246,10 @@ def calculate_trade_plan(
         if resistance_price is not None:
             plan["notes"].append(f"Watch observed resistance: {resistance_price:.6f}.")
 
+    if zone_low is not None and zone_high is not None:
+        plan["notes"].append(
+            f"{entry_reference.get('zone_source')} retest reference zone: {zone_low:.6f}–{zone_high:.6f}."
+        )
     plan["notes"].append("Hypothetical research levels only. No execution. No profit guarantee.")
     return plan
 
@@ -449,7 +547,7 @@ class IndependentGoldAnalyst:
         smart_money_concepts = analyze_smart_money_concepts(primary_analyzed)
         smart_money_concepts["liquidity_sweeps"] = advanced_structure.get("liquidity_sweeps", {})
         signal_result = generate_signal(primary_analyzed, multi_timeframe=consensus, use_precomputed_indicators=True)
-        trade_plan = calculate_trade_plan(signal_result, primary_analyzed, display_symbol, structure=structure, sr=sr)
+        trade_plan = calculate_trade_plan(signal_result, primary_analyzed, display_symbol, structure=structure, sr=sr, smart_money=smart_money_concepts)
         confidence = compute_confidence(signal_result, structure, sr, smart_money=smart_money_concepts)
 
         # Latest observed price comes from latest candle close only (no fake tick).
