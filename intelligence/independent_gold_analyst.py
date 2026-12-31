@@ -22,6 +22,7 @@ import pandas as pd
 from analysis.indicators import calculate_indicators
 from intelligence.market_structure import detect_market_structure, detect_support_resistance
 from intelligence.advanced_market_structure import analyze_advanced_market_structure
+from intelligence.smart_money_concepts import analyze_smart_money_concepts
 from intelligence.multi_timeframe.analyzer import analyze_timeframes
 from intelligence.multi_timeframe.consensus import build_consensus
 from intelligence.signal_engine import generate_signal
@@ -155,7 +156,7 @@ def calculate_trade_plan(
     return plan
 
 
-def compute_confidence(signal_result: Dict[str, Any], structure: Dict[str, Any], sr: Dict[str, Any]) -> Dict[str, Any]:
+def compute_confidence(signal_result: Dict[str, Any], structure: Dict[str, Any], sr: Dict[str, Any], smart_money: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Compute a 0-100 confidence score from actual signal/structure context."""
     score = float(signal_result.get("strength", 0) or 0)
     reasons: List[str] = [f"Base signal strength: {int(score)}."]
@@ -192,6 +193,35 @@ def compute_confidence(signal_result: Dict[str, Any], structure: Dict[str, Any],
     if conflicts:
         score -= min(20.0, 5.0 * len(conflicts))
         reasons.append(f"Conflicts detected ({len(conflicts)}).")
+
+    # Small, transparent SMC confluence adjustment. These observations never
+    # create a BUY/SELL signal by themselves and are not outcome probabilities.
+    smart_money = smart_money or {}
+    location = (smart_money.get("premium_discount") or {}).get("zone")
+    if signal == "BUY" and location == "DISCOUNT":
+        score += 3
+        reasons.append("Price is in the measured discount half of the recent range (SMC confluence).")
+    elif signal == "SELL" and location == "PREMIUM":
+        score += 3
+        reasons.append("Price is in the measured premium half of the recent range (SMC confluence).")
+    elif signal == "BUY" and location == "PREMIUM":
+        score -= 3
+        reasons.append("Price is in the measured premium half of the recent range; BUY confluence reduced.")
+    elif signal == "SELL" and location == "DISCOUNT":
+        score -= 3
+        reasons.append("Price is in the measured discount half of the recent range; SELL confluence reduced.")
+
+    fvg_data = smart_money.get("fair_value_gaps") or {}
+    inversions = fvg_data.get("inverse_fvgs") or []
+    if signal in {"BUY", "SELL"} and inversions:
+        latest_inversion = inversions[-1]
+        inversion = latest_inversion.get("inversion")
+        if signal == "BUY" and inversion == "INVERTED_BEARISH":
+            score -= 5
+            reasons.append("Latest detected inverse FVG is bearish; BUY confluence reduced.")
+        elif signal == "SELL" and inversion == "INVERTED_BULLISH":
+            score -= 5
+            reasons.append("Latest detected inverse FVG is bullish; SELL confluence reduced.")
 
     score = max(0, min(100, int(round(score))))
     if score >= 75:
@@ -371,9 +401,10 @@ class IndependentGoldAnalyst:
         structure = detect_market_structure(primary_analyzed)
         sr = detect_support_resistance(primary_analyzed)
         advanced_structure = analyze_advanced_market_structure(primary_analyzed)
+        smart_money_concepts = analyze_smart_money_concepts(primary_analyzed)
         signal_result = generate_signal(primary_analyzed, multi_timeframe=consensus, use_precomputed_indicators=True)
         trade_plan = calculate_trade_plan(signal_result, primary_analyzed, display_symbol, structure=structure, sr=sr)
-        confidence = compute_confidence(signal_result, structure, sr)
+        confidence = compute_confidence(signal_result, structure, sr, smart_money=smart_money_concepts)
 
         # Latest observed price comes from latest candle close only (no fake tick).
         last_close = _safe_float(primary_analyzed.iloc[-1].get("close"))
@@ -431,6 +462,7 @@ class IndependentGoldAnalyst:
                 "consensus": consensus,
                 "structure": structure,
                 "advanced_market_structure": advanced_structure,
+                "smart_money_concepts": smart_money_concepts,
                 "support_resistance": sr,
                 "signal": {
                     "signal": "WAIT",
@@ -488,6 +520,11 @@ class IndependentGoldAnalyst:
                 "nearest_support": sr.get("nearest_support"),
                 "nearest_resistance": sr.get("nearest_resistance"),
             },
+            "smart_money_concepts": {
+                "fair_value_gaps": smart_money_concepts.get("fair_value_gaps"),
+                "order_blocks": smart_money_concepts.get("order_blocks"),
+                "premium_discount": smart_money_concepts.get("premium_discount"),
+            },
             "consensus": {
                 "overall_bias": consensus.get("overall_bias"),
                 "agreement_percent": consensus.get("agreement_percent"),
@@ -521,6 +558,7 @@ class IndependentGoldAnalyst:
             "consensus": consensus,
             "structure": structure,
             "advanced_market_structure": advanced_structure,
+            "smart_money_concepts": smart_money_concepts,
             "support_resistance": sr,
             "signal": signal_result,
             "confidence": confidence,
