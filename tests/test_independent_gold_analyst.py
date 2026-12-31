@@ -267,3 +267,26 @@ def test_fvg_and_order_block_confluence_adjust_score_but_do_not_change_signal():
     assert signal["signal"] == "BUY"
     assert any("fvg supports" in reason.lower() for reason in adjusted["reasons"])
     assert any("order-block candidate supports" in reason.lower() for reason in adjusted["reasons"])
+
+
+
+def test_directional_liquidity_sweep_adds_small_confluence_adjustment():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    base = compute_confidence(signal, {"trend": "BULLISH"}, {})
+    adjusted = compute_confidence(
+        signal,
+        {"trend": "BULLISH"},
+        {},
+        smart_money={
+            "liquidity_sweeps": {
+                "classification": "POTENTIAL_DOWNSIDE_LIQUIDITY_SWEEP"
+            }
+        },
+    )
+    assert adjusted["score"] == base["score"] + 3
+    assert any("downside liquidity sweep" in reason.lower() for reason in adjusted["reasons"])
