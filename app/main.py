@@ -670,6 +670,10 @@ def render_report(report: dict, selected_mode: str) -> None:
 
     # Optional historical simulation: uses only the observed candles in this report.
     backtest_df = (report.get("chart") or {}).get("candles")
+    # Keep validation controls safe when a report has missing/short chart history.
+    has_validation_data = isinstance(backtest_df, pd.DataFrame) and len(backtest_df) >= 66
+    filter_mode = "off"
+    last_bar = str(backtest_df.index[-1]) if isinstance(backtest_df, pd.DataFrame) and not backtest_df.empty else "no-data"
     st.markdown("### Historical Strategy Simulation")
     st.caption("Historical simulation only. It is not a forecast, does not use future candles for signals, and does not place orders. Spread and commission are generic assumptions, not verified broker costs.")
     if isinstance(backtest_df, pd.DataFrame) and len(backtest_df) >= 60:
@@ -779,7 +783,7 @@ def render_report(report: dict, selected_mode: str) -> None:
             index=1,
             key=f"{validation_key}::embargo",
         )
-    if st.button("Run chronological validation", key=f"run_{validation_key}"):
+    if st.button("Run chronological validation", key=f"run_{validation_key}", disabled=not has_validation_data):
         try:
             with st.spinner("Running final holdout and expanding-window validation..."):
                 oos = run_out_of_sample_validation(
@@ -798,6 +802,9 @@ def render_report(report: dict, selected_mode: str) -> None:
                 st.session_state[validation_key] = {"oos": oos, "walk_forward": wf}
         except Exception as exc:
             st.error(f"Chronological validation failed: {exc}")
+
+    if not has_validation_data:
+        st.info("At least 66 clean, unique chronological candles are required for the selected holdout and three-fold validation settings.")
 
     validation_result = st.session_state.get(validation_key)
     if validation_result:
