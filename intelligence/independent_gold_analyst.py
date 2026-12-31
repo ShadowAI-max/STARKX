@@ -223,6 +223,36 @@ def compute_confidence(signal_result: Dict[str, Any], structure: Dict[str, Any],
             score -= 5
             reasons.append("Latest detected inverse FVG is bullish; SELL confluence reduced.")
 
+    # Unmitigated/partially mitigated zones contribute only small confluence
+    # adjustments; they never create or reverse the underlying signal.
+    expected_direction = "BULLISH" if signal == "BUY" else "BEARISH"
+    active_fvgs = [
+        item for item in (fvg_data.get("bullish_gaps") or []) + (fvg_data.get("bearish_gaps") or [])
+        if item.get("status") in {"OPEN", "PARTIALLY_FILLED"}
+    ]
+    if signal in {"BUY", "SELL"} and active_fvgs:
+        latest_fvg = max(active_fvgs, key=lambda item: item.get("formed_bar", -1))
+        if latest_fvg.get("direction") == expected_direction:
+            score += 2
+            reasons.append(f"Latest active {expected_direction.lower()} FVG supports directional confluence.")
+        else:
+            score -= 2
+            reasons.append(f"Latest active {latest_fvg.get('direction', 'opposing').lower()} FVG conflicts with directional confluence.")
+
+    ob_data = smart_money.get("order_blocks") or {}
+    active_blocks = [
+        item for item in (ob_data.get("bullish_order_blocks") or []) + (ob_data.get("bearish_order_blocks") or [])
+        if item.get("status") in {"UNMITIGATED", "MITIGATED"}
+    ]
+    if signal in {"BUY", "SELL"} and active_blocks:
+        latest_block = active_blocks[-1]
+        if latest_block.get("direction") == expected_direction:
+            score += 2
+            reasons.append(f"Latest active {expected_direction.lower()} order-block candidate supports confluence.")
+        else:
+            score -= 2
+            reasons.append(f"Latest active {latest_block.get('direction', 'opposing').lower()} order-block candidate conflicts with confluence.")
+
     score = max(0, min(100, int(round(score))))
     if score >= 75:
         label = "HIGH"
