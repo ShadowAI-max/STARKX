@@ -24,6 +24,7 @@ from analysis.indicators import calculate_indicators
 from intelligence.multi_timeframe.analyzer import analyze_timeframes
 from intelligence.multi_timeframe.consensus import build_consensus
 from intelligence.signal_engine import generate_signal
+from intelligence.smart_money_concepts import analyze_smart_money_concepts
 
 
 REPORT_TYPE = "SIMULATED_BACKTEST"
@@ -53,6 +54,7 @@ class BacktestConfig:
     allow_short: bool = False
     stop_loss_pct: Optional[float] = None  # e.g. 0.01 = 1%
     take_profit_pct: Optional[float] = None  # e.g. 0.02 = 2%
+    smc_filter_mode: str = "off"  # off | avoid_conflicts (experimental research filter)
 
     def validate(self) -> None:
         if self.initial_capital <= 0:
@@ -67,6 +69,8 @@ class BacktestConfig:
             value = getattr(self, name)
             if value is not None and value <= 0:
                 raise ValueError(f"{name} must be > 0 when provided")
+        if self.smc_filter_mode not in {"off", "avoid_conflicts"}:
+            raise ValueError("smc_filter_mode must be 'off' or 'avoid_conflicts'")
 
 
 def _as_float(value: Any) -> Optional[float]:
@@ -182,6 +186,48 @@ def _trade_metrics(trades: List[Dict[str, Any]], initial_capital: float, equity_
     }
 
 
+def _apply_smc_conflict_filter(signal_result: Dict[str, Any], history: pd.DataFrame) -> Dict[str, Any]:
+    """Downgrade a directional signal when current SMC context conflicts.
+
+    The detector receives history only through the signal bar, preserving the
+    backtest's no-look-ahead contract. This is an experimental filter, not a
+    claim that SMC heuristics improve future performance.
+    """
+    signal = signal_result.get("signal", "WAIT")
+    if signal not in {"BUY", "SELL"}:
+        return signal_result
+
+    smc = analyze_smart_money_concepts(history)
+    expected = "BULLISH" if signal == "BUY" else "BEARISH"
+    blockers: List[str] = []
+    location = (smc.get("premium_discount") or {}).get("zone")
+    if signal == "BUY" and location == "PREMIUM":
+        blockers.append("SMC filter: BUY withheld because price is in the measured premium half of the rolling range.")
+    elif signal == "SELL" and location == "DISCOUNT":
+        blockers.append("SMC filter: SELL withheld because price is in the measured discount half of the rolling range.")
+
+    fvg = smc.get("fair_value_gaps") or {}
+    inversions = fvg.get("inverse_fvgs") or []
+    if inversions:
+        latest_inversion = max(inversions, key=lambda item: item.get("formed_bar", -1))
+        inversion = latest_inversion.get("inversion")
+        if signal == "BUY" and inversion == "INVERTED_BEARISH":
+            blockers.append("SMC filter: latest inverse FVG is bearish.")
+        elif signal == "SELL" and inversion == "INVERTED_BULLISH":
+            blockers.append("SMC filter: latest inverse FVG is bullish.")
+
+    if blockers:
+        filtered = dict(signal_result)
+        filtered["signal"] = "WAIT"
+        filtered["reasons"] = list(signal_result.get("reasons") or []) + blockers
+        filtered["smc_filter"] = {"mode": "avoid_conflicts", "blocked": True, "reasons": blockers}
+        return filtered
+
+    filtered = dict(signal_result)
+    filtered["smc_filter"] = {"mode": "avoid_conflicts", "blocked": False, "reasons": []}
+    return filtered
+
+
 def _build_signal_timeline(
     analyzed: pd.DataFrame,
     config: BacktestConfig,
@@ -206,6 +252,8 @@ def _build_signal_timeline(
             if multi_timeframe_by_index is not None:
                 mtf = multi_timeframe_by_index.get(row_time)
             signal_result = generate_signal(history, multi_timeframe=mtf, use_precomputed_indicators=True)
+            if config.smc_filter_mode == "avoid_conflicts" and len(history) >= 3:
+                signal_result = _apply_smc_conflict_filter(signal_result, history)
 
         timeline.append({
             "index": row_time,
@@ -215,6 +263,7 @@ def _build_signal_timeline(
             "reasons": signal_result.get("reasons", []),
             "conflicts": signal_result.get("conflicts", []),
             "consensus": signal_result.get("consensus", {}),
+            "smc_filter": signal_result.get("smc_filter", {"mode": config.smc_filter_mode, "blocked": False, "reasons": []}),
         })
     return timeline
 
@@ -518,6 +567,7 @@ def run_backtest(
             "allow_short": cfg.allow_short,
             "stop_loss_pct": cfg.stop_loss_pct,
             "take_profit_pct": cfg.take_profit_pct,
+            "smc_filter_mode": cfg.smc_filter_mode,
             "costs_are_assumptions": True,
             "costs_verified": False,
         },
@@ -548,6 +598,36 @@ def run_backtest(
     return report
 
 
+def _timeframe_duration(tf: str) -> pd.Timedelta:
+    """Return a fixed bar duration for common intraday/daily timeframe labels."""
+    label = str(tf).upper().strip()
+    if not label:
+        raise ValueError("timeframe label must not be empty")
+
+    units = {"M": "minutes", "MIN": "minutes", "H": "hours", "HR": "hours", "D": "days", "W": "weeks"}
+    number = ""
+    unit = ""
+    for char in label:
+        if char.isdigit() and not unit:
+            number += char
+        else:
+            unit += char
+    if not number or unit not in units:
+        number = ""
+        unit = ""
+        for char in reversed(label):
+            if char.isdigit():
+                number = char + number
+            else:
+                unit = char + unit
+    if not number or unit not in units:
+        raise ValueError(f"unsupported timeframe label for safe MTF alignment: {tf!r}")
+    amount = int(number)
+    if amount <= 0:
+        raise ValueError(f"timeframe duration must be positive: {tf!r}")
+    return pd.Timedelta(**{units[unit]: amount})
+
+
 def run_multi_timeframe_backtest(
     data_by_timeframe: Dict[str, pd.DataFrame],
     primary_timeframe: str,
@@ -555,8 +635,9 @@ def run_multi_timeframe_backtest(
 ) -> Dict[str, Any]:
     """Backtest primary timeframe using consensus from higher/lower timeframes.
 
-    To prevent look-ahead bias, consensus for a primary bar uses only timeframe
-    rows with timestamps <= the primary bar timestamp.
+    To prevent look-ahead bias, candle indexes are treated as bar-open times.
+    A timeframe candle is visible only after its full duration has elapsed by the
+    close of the current primary bar.
     """
     if primary_timeframe not in data_by_timeframe:
         raise ValueError("primary_timeframe must exist in data_by_timeframe")
@@ -569,15 +650,18 @@ def run_multi_timeframe_backtest(
         analyzed_by_tf[tf] = calculate_indicators(_validate_ohlcv(df))
 
     primary = analyzed_by_tf[primary_timeframe]
+    durations = {tf: _timeframe_duration(tf) for tf in analyzed_by_tf}
+    primary_duration = durations[primary_timeframe]
     mtf_by_index: Dict[Any, Dict[str, Any]] = {}
 
     for ts in primary.index:
-        # Build time-aligned snapshot per timeframe (no future rows)
+        # Indexes represent candle OPEN times. At the primary candle close,
+        # only timeframe candles whose close time has elapsed are observable.
+        primary_close_time = ts + primary_duration
         snapshot: Dict[str, pd.DataFrame] = {}
         for tf, tf_df in analyzed_by_tf.items():
-            # select rows up to and including current primary timestamp
-            # assumes comparable datetime indexes
-            visible = tf_df.loc[tf_df.index <= ts]
+            close_times = tf_df.index + durations[tf]
+            visible = tf_df.loc[close_times <= primary_close_time]
             if not visible.empty:
                 snapshot[tf] = visible
         reports = analyze_timeframes(snapshot)
@@ -587,9 +671,9 @@ def run_multi_timeframe_backtest(
     report["multi_timeframe"] = {
         "primary_timeframe": primary_timeframe,
         "timeframes_used": sorted(analyzed_by_tf.keys()),
-        "mode": "time-aligned consensus (no look-ahead)",
+        "mode": "candle-close-aligned consensus (no look-ahead)",
     }
-    report["notes"].append("Multi-timeframe consensus was time-aligned per bar to prevent look-ahead bias.")
+    report["notes"].append("Multi-timeframe consensus includes only candles fully closed by the primary candle close; indexes are treated as candle-open times.")
     return report
 
 

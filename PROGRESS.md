@@ -1,56 +1,56 @@
 # STARKX Progress
 
-Updated: 2026-12-29
+Updated: 2026-12-31
 
 ## Repository and verified baseline
 
-- Active repository: `ShadowAI-max/STARKX`, branch `main` (private).
-- Verified main CI after all current code changes: run #62, Python 3.12, **281 passed, 1 skipped** in 3.52s; compileall and the full test suite succeeded. Later commits in this audit only synchronize documentation.
-- App: Python / Streamlit; gold-only market research dashboard.
-- Independent Gold uses Yahoo Finance `GC=F` (COMEX gold futures) as a proxy. It is not exact spot XAUUSD or verified real-time Exness pricing.
+- Active repository: `ShadowAI-max/STARKX` (public).
+- Current implementation branch: `feature/starkx-signal-dashboard`; draft PR #8 targets `main`. Main has not been modified by this feature branch.
+- Latest verified GitHub Actions CI: run #85, Python 3.12, **304 passed, 1 skipped**; Python compileall and the full pytest suite succeeded.
+- App: Python / Streamlit, with responsive layout rules for desktop and narrow phone widths. Real-device verification remains open.
+- Independent Gold uses Yahoo Finance `GC=F` (COMEX gold futures) as a free proxy. It is not exact spot XAUUSD or verified real-time broker pricing.
 - No public deployment URL or verified installable PWA exists yet.
 
-## Completed reliability work
+## Completed signal and research work
 
-- Timestamp parsing, UTC normalization, malformed/future timestamp handling, sorting, and duplicate removal have regression coverage.
-- Completed-candle boundaries are tested for H1, M15, H4, and D1.
-- D1 uses exchange-local calendar-day boundaries when valid provider timezone metadata is available, including DST transitions. Missing or invalid timezone metadata falls back conservatively to a fixed 24-hour UTC boundary.
-- M5 and M10 are optional Independent Gold analysis inputs. M5 uses Yahoo 5-minute candles; M10 is aggregated only from exactly paired completed M5 candles. They remain excluded from the default timeframe list to limit requests to the free provider.
-- Separate chart-only M5 and M10 requests remain available. Incomplete M10 pairs are omitted rather than fabricated.
-- Missing mandatory OHLC arrays fail clearly; missing/null volume remains unavailable rather than fabricated as zero.
-- HTTP 429 is not retried. Temporary HTTP 503 and network failures use bounded retry/backoff, with exhaustion tests.
-- Failed refreshes cannot present a preserved old report as fresh: stale reports are marked unavailable, old signals are neutralized, and old price levels are cleared.
-- Historical simulation now executes scheduled next-bar exits before intrabar checks, preserves pending exits when the open is missing, fills stop gaps at the observed open, and marks open positions to the bar close for drawdown calculations.
-- Regression coverage for the merged M5/M10 and backtest fixes passed on main in CI run #62: **281 passed, 1 skipped**. Cost assumptions remain unverified; broader strategy validation is still open.
+- Dashboard now displays explainable BUY/SELL/WAIT analysis labels, signal strength, confluence score, evidence, conflicts, and risk/data warnings.
+- Signal display safety validation suppresses directional labels and price levels when the report is stale or unavailable; invalid/non-finite or misordered levels are not shown.
+- Hypothetical trade-plan references include entry, stop-loss, and two take-profit levels. A nearby supportive FVG or unmitigated order-block zone within two ATRs can supply a retest-entry reference; otherwise the latest observed close is used.
+- Added Smart Money Concepts observations: three-candle bullish/bearish FVGs, partial-fill/fill/inversion states, inverse FVGs, displacement-based order-block candidates, rolling-range premium/discount/equilibrium, and liquidity-sweep context.
+- SMC observations make small explainable confluence-score adjustments; they do not independently create or reverse a live BUY/SELL label.
+- Added an optional historical simulation panel with baseline and experimental SMC conflict-filter modes. Signals are generated from history through each bar, entries/exits use next-bar simulation rules, and spread/commission/slippage are assumptions rather than verified broker costs.
+- The SMC backtest filter is off by default; its experimental mode can withhold a BUY in premium, a SELL in discount, or a signal contradicted by the latest inverse FVG.
+- No broker order execution or automated real-money trading is implemented. The existing freshness gate remains strict.
+- Latest CI run #85: **304 passed, 1 skipped**. Earlier CI runs also validated the dashboard and SMC additions.
 
-## Current product work
+## Data limitations
 
-- Added narrow-screen CSS rules to stack Streamlit columns vertically, constrain chart/table overflow, and compact metric spacing on phone widths. Source regression tests pass; real-device verification remains open.
-- Added indicator regression coverage for RSI/ATR warm-up, RSI edge cases, MACD consistency, Bollinger band ordering, and missing OHLC inputs.
-- Escaped provider-derived strings before inserting them into custom HTML.
-- Added DEPLOYMENT.md with the Community Cloud entrypoint, Python version, private-repository permissions, and post-deploy smoke checks.
-- Existing dashboard supports manual refresh, optional auto-refresh, source/freshness notices, educational market structure, and multi-timeframe observations.
-- No manifest or service worker is present. Streamlit's responsive browser UI does not by itself establish full PWA installability.
-- No live deployment has been performed or verified.
+- The independent feed is **GC=F COMEX gold futures, not broker spot XAUUSD**. Quotes may differ from a spot broker feed and may be delayed, incomplete, rate-limited, or unavailable.
+- Volume Profile is estimated from candle OHLCV ranges; it is not tick-level exchange volume or order-book data.
+- FVG, iFVG, order-block, accumulation/distribution, and liquidity-sweep classifications are deterministic heuristics. They do not prove institutional orders or deliberate manipulation.
+- Historical performance is simulated on the selected sample and depends on assumptions for costs, fills, and market data quality.
 
 ## Remaining work
 
-1. Validate the mobile CSS against a real narrow viewport; CSS source tests are not a substitute for device/browser testing.
-2. Assess a free deployment option and whether a separate PWA shell is justified. Do not promise zero-cost hosting or installability until verified.
-3. Complete a broader audit of ADX, support/resistance, market structure, and multi-timeframe calculations.
-4. Audit backtests for candle-close timing, cost sensitivity, out-of-sample separation, and robustness across market regimes. Existing cost inputs are assumptions, not verified broker costs.
-5. Investigate a properly licensed, documented direct spot XAUUSD data source. Never relabel futures/CFD data as spot.
-6. Add deployment smoke tests only after a host and live URL exist.
+1. Complete strategy research with chronological train/test separation, walk-forward checks, regime splits, and cost sensitivity. Do not optimize only for one historical period.
+2. Run a longer forward simulation and review the actual signal frequency, missed setups, false positives, drawdowns, and data interruptions.
+3. Investigate a properly licensed, documented direct spot XAUUSD data source. Never relabel futures/CFD data as spot.
+4. Validate mobile layout on an actual phone/browser viewport; source CSS tests are not a substitute for device testing.
+5. Evaluate free deployment options and verify a live URL only after authorized deployment and smoke tests.
+6. Evaluate PWA installability separately; Streamlit's responsive browser UI alone does not establish a full installable PWA.
+7. Audit ADX, support/resistance, market structure, multi-timeframe calculations, and the relationship between confluence scores and observed outcomes.
 
 ## Fixed scope and safety
 
-- Educational market observations only; no personalized financial actions, trade calls, entries, stop-losses, take-profits, or position sizing.
-- No broker order placement or automated trading. Execution remains disabled; any broker data adapter must remain read-only.
+- Educational market observations only. Directional labels and hypothetical entry/SL/TP references are not personalized instructions or guarantees.
+- No broker order placement or automated real-money execution. Any future broker data adapter must remain read-only unless a separate, explicitly approved project phase changes scope.
 - Never fabricate missing prices, timestamps, candles, or backtest results.
+- Keep costs explicitly labeled as assumptions unless verified from a specific broker/venue.
 - Free/open-source dependencies where feasible; never commit credentials or secrets.
 
 ## Verification policy
 
 - Record exact CI run IDs and test totals; never infer success from a queued run.
 - Do not claim deployment until a live URL has been smoke-tested.
+- Do not claim strategy profitability from a backtest alone.
 - No secrets in source control.

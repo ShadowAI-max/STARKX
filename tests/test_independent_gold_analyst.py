@@ -126,6 +126,10 @@ class TestIndependentGoldAnalyst:
         assert report["evidence"]["signal_reasons"]
         assert "support_resistance" in report
         assert "consensus" in report
+        assert "smart_money_concepts" in report
+        assert report["smart_money_concepts"]["fair_value_gaps"]["status"] == "ANALYZED"
+        assert report["smart_money_concepts"]["order_blocks"]["status"] == "ANALYZED"
+        assert report["smart_money_concepts"]["premium_discount"]["status"] == "ANALYZED"
         assert "notes" in report
         assert any("no orders" in n.lower() for n in report["notes"])
         assert any("historical backtest" in n.lower() for n in report["notes"])
@@ -185,3 +189,152 @@ class TestIndependentGoldAnalyst:
         assert sig.get("snapshot", {}).get("close") is not None
         # evidence present
         assert report["evidence"]["indicator_snapshot"]["close"] is not None
+
+
+
+def test_smart_money_location_adds_only_small_explainable_confluence_adjustment():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    structure = {"trend": "BULLISH"}
+    base = compute_confidence(signal, structure, {})
+    adjusted = compute_confidence(
+        signal,
+        structure,
+        {},
+        smart_money={
+            "premium_discount": {"zone": "DISCOUNT"},
+            "fair_value_gaps": {"inverse_fvgs": []},
+        },
+    )
+    assert adjusted["score"] == base["score"] + 3
+    assert any("discount" in reason.lower() for reason in adjusted["reasons"])
+
+
+def test_opposing_inverse_fvg_reduces_confidence_without_changing_signal():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    adjusted = compute_confidence(
+        signal,
+        {"trend": "BULLISH"},
+        {},
+        smart_money={
+            "premium_discount": {"zone": "EQUILIBRIUM"},
+            "fair_value_gaps": {
+                "inverse_fvgs": [{"inversion": "INVERTED_BEARISH", "formed_bar": 20}]
+            },
+        },
+    )
+    assert adjusted["score"] < compute_confidence(signal, {"trend": "BULLISH"}, {})["score"]
+    assert any("inverse fvg is bearish" in reason.lower() for reason in adjusted["reasons"])
+
+
+
+def test_fvg_and_order_block_confluence_adjust_score_but_do_not_change_signal():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    structure = {"trend": "BULLISH"}
+    base = compute_confidence(signal, structure, {})
+    adjusted = compute_confidence(
+        signal,
+        structure,
+        {},
+        smart_money={
+            "premium_discount": {"zone": "EQUILIBRIUM"},
+            "fair_value_gaps": {
+                "bullish_gaps": [{"direction": "BULLISH", "status": "OPEN", "formed_bar": 25}],
+                "bearish_gaps": [],
+                "inverse_fvgs": [],
+            },
+            "order_blocks": {
+                "bullish_order_blocks": [{"direction": "BULLISH", "status": "UNMITIGATED"}],
+                "bearish_order_blocks": [],
+            },
+        },
+    )
+    assert adjusted["score"] == base["score"] + 4
+    assert signal["signal"] == "BUY"
+    assert any("fvg supports" in reason.lower() for reason in adjusted["reasons"])
+    assert any("order-block candidate supports" in reason.lower() for reason in adjusted["reasons"])
+
+
+
+def test_directional_liquidity_sweep_adds_small_confluence_adjustment():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    base = compute_confidence(signal, {"trend": "BULLISH"}, {})
+    adjusted = compute_confidence(
+        signal,
+        {"trend": "BULLISH"},
+        {},
+        smart_money={
+            "liquidity_sweeps": {
+                "classification": "POTENTIAL_DOWNSIDE_LIQUIDITY_SWEEP"
+            }
+        },
+    )
+    assert adjusted["score"] == base["score"] + 3
+    assert any("downside liquidity sweep" in reason.lower() for reason in adjusted["reasons"])
+
+
+
+def test_buy_trade_plan_prefers_nearby_bullish_fvg_retest_zone():
+    df = TestIndependentTradePlan()._make_analyzed()
+    close = float(df.iloc[-1]["close"])
+    atr = float(df.iloc[-1]["ATR_14"])
+    zone_high = close - max(0.5, atr * 0.25)
+    zone_low = zone_high - 0.5
+    plan = calculate_trade_plan(
+        {"signal": "BUY", "snapshot": {"close": close, "atr_14": atr}},
+        df,
+        "XAUUSD",
+        smart_money={
+            "fair_value_gaps": {
+                "bullish_gaps": [{
+                    "direction": "BULLISH", "status": "OPEN",
+                    "lower": zone_low, "upper": zone_high, "formed_bar": 250,
+                }],
+                "bearish_gaps": [],
+            },
+            "order_blocks": {"bullish_order_blocks": [], "bearish_order_blocks": []},
+        },
+    )
+    assert plan["entry_type"] == "FVG_RETEST_REFERENCE"
+    assert plan["entry_zone_low"] == zone_low
+    assert plan["entry_zone_high"] == zone_high
+    assert plan["entry_zone_low"] <= plan["entry_price"] <= plan["entry_zone_high"]
+    assert plan["stop_loss"] < plan["entry_price"] < plan["take_profit"]
+
+
+def test_trade_plan_falls_back_to_latest_close_when_no_nearby_smc_zone():
+    df = TestIndependentTradePlan()._make_analyzed()
+    close = float(df.iloc[-1]["close"])
+    atr = float(df.iloc[-1]["ATR_14"])
+    plan = calculate_trade_plan(
+        {"signal": "BUY", "snapshot": {"close": close, "atr_14": atr}},
+        df,
+        "XAUUSD",
+        smart_money={
+            "fair_value_gaps": {"bullish_gaps": [], "bearish_gaps": []},
+            "order_blocks": {"bullish_order_blocks": [], "bearish_order_blocks": []},
+        },
+    )
+    assert plan["entry_type"] == "LATEST_CLOSE_REFERENCE"
+    assert plan["entry_price"] == close
+    assert plan["entry_zone_low"] is None
+    assert plan["entry_zone_high"] is None

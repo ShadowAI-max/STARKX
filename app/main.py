@@ -17,6 +17,8 @@ import pandas as pd
 from config.settings import MT5Settings, IndependentGoldSettings
 from intelligence.live_market_analyst import LiveMarketAnalyst
 from intelligence.independent_gold_analyst import IndependentGoldAnalyst
+from intelligence.backtester import BacktestConfig, run_backtest
+from intelligence.validation import run_out_of_sample_validation, run_walk_forward_validation
 from intelligence.independent_gold_data import IndependentGoldDataClient, IndependentGoldDataSettings, IndependentDataError
 from app.dashboard_support import (
     get_market_registry,
@@ -25,6 +27,7 @@ from app.dashboard_support import (
     freshness_label,
     signal_badge,
     normalize_report_for_display,
+    build_signal_display_payload,
     make_refresh_state_key,
     default_refresh_state,
     utc_now_iso,
@@ -430,6 +433,48 @@ def render_report(report: dict, selected_mode: str) -> None:
     else:
         st.info("Advanced market-structure analysis is not available.")
 
+    # Smart Money Concepts are descriptive OHLCV heuristics, not proof of intent.
+    smc = report.get("smart_money_concepts") or {}
+    if smc:
+        st.markdown("### Smart Money Concepts")
+        st.caption("FVG, inverse FVG, order-block and range-location observations. These are heuristic zones, not verified institutional orders.")
+        fvg = smc.get("fair_value_gaps") or {}
+        ob = smc.get("order_blocks") or {}
+        pd_zone = smc.get("premium_discount") or {}
+        z1, z2, z3 = st.columns(3)
+        z1.metric("Range location", pd_zone.get("zone", "N/A"))
+        z2.metric("Equilibrium", _fmt_price(pd_zone.get("equilibrium")))
+        z3.metric("Range position", f'{pd_zone.get("range_position_percent"):.1f}%' if isinstance(pd_zone.get("range_position_percent"), (int, float)) else "N/A")
+
+        fvg_left, fvg_right = st.columns(2)
+        with fvg_left:
+            st.markdown("#### Fair Value Gaps")
+            gap_items = (fvg.get("bullish_gaps") or [])[-3:] + (fvg.get("bearish_gaps") or [])[-3:]
+            if gap_items:
+                for item in sorted(gap_items, key=lambda row: row.get("formed_bar", -1), reverse=True):
+                    st.write(f"- {item.get('direction')} · {_fmt_price(item.get('lower'))}–{_fmt_price(item.get('upper'))} · {item.get('status')}")
+            else:
+                st.write("No qualifying three-candle gaps detected.")
+            inversions = (fvg.get("inverse_fvgs") or [])[-3:]
+            if inversions:
+                st.markdown("**Inverse FVG observations**")
+                for item in inversions:
+                    st.write(f"- {item.get('inversion')} · {_fmt_price(item.get('lower'))}–{_fmt_price(item.get('upper'))}")
+
+        with fvg_right:
+            st.markdown("#### Order Blocks")
+            blocks = (ob.get("bullish_order_blocks") or [])[-3:] + (ob.get("bearish_order_blocks") or [])[-3:]
+            if blocks:
+                for item in sorted(blocks, key=lambda row: row.get("displacement_at", ""), reverse=True):
+                    st.write(f"- {item.get('direction')} · {_fmt_price(item.get('lower'))}–{_fmt_price(item.get('upper'))} · {item.get('status')}")
+            else:
+                st.write("No qualifying displacement/order-block pattern detected.")
+
+        for warning in (fvg.get("warnings") or []) + (ob.get("warnings") or []) + (pd_zone.get("warnings") or []):
+            st.caption(f"SMC limitation: {warning}")
+    else:
+        st.info("Smart Money Concepts analysis is not available.")
+
     if status != "OK":
         st.error("Analysis unavailable or blocked for safety. Showing actual state (no fabricated data, no stale fresh signal).")
         for err in report.get("errors", []):
@@ -449,9 +494,65 @@ def render_report(report: dict, selected_mode: str) -> None:
         unsafe_allow_html=True,
     )
 
+    signal_view = build_signal_display_payload(report)
+    st.markdown("### STARKX Signal")
+    signal_name = signal_view["signal"]
+    if signal_view["blocked"]:
+        st.warning("DATA UNAVAILABLE — directional signals are blocked until valid, fresh data is available.")
+    elif signal_name == "BUY":
+        st.success("BUY analysis signal — review the evidence and hypothetical levels below.")
+    elif signal_name == "SELL":
+        st.error("SELL analysis signal — review the evidence and hypothetical levels below.")
+    else:
+        st.info("WAIT — the current evidence does not justify a directional signal.")
+
+    sig1, sig2, sig3 = st.columns(3)
+    sig1.metric("Signal", signal_name)
+    sig2.metric("Signal strength", f'{signal_view["strength"]:.0f}/100' if signal_view["strength"] is not None else "N/A")
+    score_text = f'{signal_view["confidence_score"]:.0f}/100 · {signal_view["confidence_label"]}' if signal_view["confidence_score"] is not None else signal_view["confidence_label"]
+    sig3.metric("Confluence score", score_text)
+    st.caption("Scores are heuristic confluence measures, not win probabilities or guarantees.")
+
+    if signal_view["plan_available"]:
+        st.markdown("#### Hypothetical trade plan (research only)")
+        p1, p2, p3, p4 = st.columns(4)
+        p1.metric("Entry reference", _fmt_price(signal_view["entry_price"]))
+        p2.metric("Stop loss", _fmt_price(signal_view["stop_loss"]))
+        p3.metric("Take profit 1", _fmt_price(signal_view["take_profit"]))
+        p4.metric("Take profit 2", _fmt_price(signal_view["take_profit_2"]))
+        rr1, rr2 = st.columns(2)
+        rr1.metric("Reward / risk 1", f'{signal_view["risk_reward_1"]:.2f}R' if signal_view["risk_reward_1"] is not None else "N/A")
+        rr2.metric("Reward / risk 2", f'{signal_view["risk_reward_2"]:.2f}R' if signal_view["risk_reward_2"] is not None else "N/A")
+        if signal_view.get("entry_zone_low") is not None and signal_view.get("entry_zone_high") is not None:
+            entry_source = signal_view.get("entry_zone_source") or "SMC zone"
+            entry_low = signal_view["entry_zone_low"]
+            entry_high = signal_view["entry_zone_high"]
+            entry_type = signal_view.get("entry_type", "SMC_RETEST_REFERENCE")
+            st.caption(f"Entry zone: {entry_source} · {_fmt_price(entry_low)}–{_fmt_price(entry_high)} · {entry_type}")
+        else:
+            entry_type = signal_view.get("entry_type") or "LATEST_CLOSE_REFERENCE"
+            st.caption(f"Entry reference: {entry_type}. No nearby supportive SMC retest zone qualified.")
+        st.caption("These are hypothetical levels, not executable orders or personalized instructions.")
+        for note in signal_view["plan_notes"]:
+            st.write(f"- {note}")
+    elif signal_name in {"BUY", "SELL"}:
+        st.warning("A directional analysis exists, but its hypothetical price plan is incomplete or invalid. No levels are displayed.")
+
+    with st.expander("Why STARKX produced this result", expanded=True):
+        for reason in signal_view["reasons"]:
+            st.write(f"- {reason}")
+        if signal_view["conflicts"]:
+            st.markdown("**Conflicting evidence**")
+            for item in signal_view["conflicts"]:
+                st.write(f"- {item}")
+        if signal_view["risk_warnings"]:
+            st.markdown("**Risk and data warnings**")
+            for item in signal_view["risk_warnings"]:
+                st.write(f"- {item}")
+
     st.caption(
-        "This dashboard presents market observations for learning. "
-        "It does not generate entries, stop-losses, profit targets, or trade instructions."
+        "STARKX reports technical-analysis observations for research. No order execution is enabled; "
+        "no signal guarantees a profitable outcome."
     )
 
     left, right = st.columns(2)
@@ -567,6 +668,191 @@ def render_report(report: dict, selected_mode: str) -> None:
     except Exception as exc:
         st.warning(f"Chart unavailable: {exc}")
 
+    # Optional historical simulation: uses only the observed candles in this report.
+    backtest_df = (report.get("chart") or {}).get("candles")
+    # Keep validation controls safe when a report has missing/short chart history.
+    has_validation_data = isinstance(backtest_df, pd.DataFrame) and len(backtest_df) >= 66
+    filter_mode = "off"
+    last_bar = str(backtest_df.index[-1]) if isinstance(backtest_df, pd.DataFrame) and not backtest_df.empty else "no-data"
+    st.markdown("### Historical Strategy Simulation")
+    st.caption("Historical simulation only. It is not a forecast, does not use future candles for signals, and does not place orders. Spread and commission are generic assumptions, not verified broker costs.")
+    if isinstance(backtest_df, pd.DataFrame) and len(backtest_df) >= 60:
+        filter_label = st.selectbox(
+            "Signal model",
+            options=["Baseline signal engine", "Conservative SMC conflict filter (experimental)"],
+            index=0,
+            key=f"starkx_backtest_filter::{report.get('primary_timeframe', 'H1')}",
+        )
+        filter_mode = "avoid_conflicts" if filter_label.startswith("Conservative") else "off"
+        last_bar = str(backtest_df.index[-1])
+        backtest_key = f"starkx_backtest::{report.get('primary_timeframe', 'H1')}::{last_bar}::{filter_mode}"
+        if st.button("Run historical simulation", key=f"run_{backtest_key}"):
+            try:
+                with st.spinner("Simulating historical signals and next-bar fills..."):
+                    result = run_backtest(
+                        backtest_df,
+                        config=BacktestConfig(
+                            initial_capital=10_000.0,
+                            position_size=0.10,
+                            spread=0.0002,
+                            commission=0.0004,
+                            slippage=0.0001,
+                            allow_short=True,
+                            smc_filter_mode=filter_mode,
+                        ),
+                        metadata={
+                            "symbol": report.get("symbol"),
+                            "source_symbol": report.get("source_symbol"),
+                            "source": report.get("source"),
+                            "timeframe": report.get("primary_timeframe"),
+                            "data_type": "observed_historical_ohlcv",
+                        },
+                    )
+                    st.session_state[backtest_key] = result
+            except Exception as exc:
+                st.error(f"Historical simulation failed: {exc}")
+
+        backtest_result = st.session_state.get(backtest_key)
+        if backtest_result:
+            metrics = backtest_result.get("metrics") or {}
+            st.caption(f"Model: {filter_label} · Bars: {backtest_result.get('data', {}).get('bars', 0)} · Simulated trades only")
+            b1, b2, b3, b4 = st.columns(4)
+            b1.metric("Simulated return", f"{metrics.get('total_return_pct', 0):.2f}%")
+            b2.metric("Maximum drawdown", f"{metrics.get('max_drawdown_pct', 0):.2f}%")
+            b3.metric("Win rate", f"{metrics.get('win_rate_pct', 0):.1f}%")
+            b4.metric("Closed trades", str(metrics.get("number_of_trades", 0)))
+            b5, b6 = st.columns(2)
+            b5.metric("Profit factor", str(metrics.get("profit_factor", "N/A")))
+            b6.metric("Final simulated equity", f"{metrics.get('final_equity', 0):,.2f}")
+            summary = backtest_result.get("signal_summary") or {}
+            st.write("**Signal counts:**", summary)
+            with st.expander("Simulated equity curve"):
+                equity_points = backtest_result.get("equity_curve") or []
+                if equity_points:
+                    equity_frame = pd.DataFrame(equity_points)
+                    equity_frame["time"] = pd.to_datetime(equity_frame["time"], errors="coerce")
+                    equity_frame = equity_frame.dropna(subset=["time"]).set_index("time")
+                    if not equity_frame.empty:
+                        st.line_chart(equity_frame["equity"])
+                else:
+                    st.info("No equity-curve points were produced.")
+            st.caption("Results depend on this selected historical sample and the stated cost assumptions. They do not establish future performance.")
+    else:
+        st.info("At least 60 observed candles are required before a historical simulation can run.")
+
+    # Chronological validation: final holdout plus expanding-window forward folds.
+    st.markdown("### Walk-forward & out-of-sample validation")
+    st.caption(
+        "Chronological, simulation-only evaluation. The final holdout is kept separate; "
+        "walk-forward folds use only data available up to each fold end. These diagnostics "
+        "do not prove future performance. GC=F is a futures proxy, not exact spot XAUUSD."
+    )
+    validation_config = BacktestConfig(
+        initial_capital=10_000.0,
+        position_size=0.10,
+        spread=0.0002,
+        commission=0.0004,
+        slippage=0.0001,
+        allow_short=True,
+        smc_filter_mode=filter_mode,
+    )
+    validation_key = (
+        f"starkx_validation::{report.get('primary_timeframe', 'H1')}::"
+        f"{last_bar}::{filter_mode}"
+    )
+    v1, v2, v3 = st.columns(3)
+    with v1:
+        holdout_fraction = st.selectbox(
+            "Final holdout size",
+            options=[0.15, 0.20, 0.25, 0.30],
+            index=1,
+            format_func=lambda value: f"{int(value * 100)}%",
+            key=f"{validation_key}::holdout",
+        )
+    with v2:
+        fold_count = st.selectbox(
+            "Walk-forward folds",
+            options=[3, 4, 5],
+            index=1,
+            key=f"{validation_key}::folds",
+        )
+    with v3:
+        embargo_bars = st.selectbox(
+            "Embargo bars",
+            options=[0, 1, 2, 3],
+            index=1,
+            key=f"{validation_key}::embargo",
+        )
+    if st.button("Run chronological validation", key=f"run_{validation_key}", disabled=not has_validation_data):
+        try:
+            with st.spinner("Running final holdout and expanding-window validation..."):
+                oos = run_out_of_sample_validation(
+                    backtest_df,
+                    config=validation_config,
+                    test_fraction=holdout_fraction,
+                    min_train_bars=60,
+                )
+                wf = run_walk_forward_validation(
+                    backtest_df,
+                    config=validation_config,
+                    n_splits=fold_count,
+                    min_train_bars=max(60, min(120, len(backtest_df) // 2)),
+                    embargo_bars=embargo_bars,
+                )
+                st.session_state[validation_key] = {"oos": oos, "walk_forward": wf}
+        except Exception as exc:
+            st.error(f"Chronological validation failed: {exc}")
+
+    if not has_validation_data:
+        st.info("At least 66 clean, unique chronological candles are required for the selected holdout and three-fold validation settings.")
+
+    validation_result = st.session_state.get(validation_key)
+    if validation_result:
+        oos_test = validation_result["oos"]["test"]
+        oos_metrics = oos_test.get("metrics") or {}
+        st.markdown("#### Final unseen holdout")
+        st.caption(
+            f"Training/warm-up: {validation_result['oos']['split']['train_bars']} bars · "
+            f"Holdout: {oos_test['test_bars']} bars · "
+            f"Closed in-window trades: {oos_test['closed_test_trades']} · "
+            f"Excluded boundary-crossing trades: {oos_test['excluded_boundary_trades']}"
+        )
+        om1, om2, om3, om4 = st.columns(4)
+        om1.metric("Holdout return", f"{oos_metrics.get('total_return_pct', 0):.2f}%")
+        om2.metric("Holdout drawdown", f"{oos_metrics.get('max_drawdown_pct', 0):.2f}%")
+        om3.metric("Holdout win rate", f"{oos_metrics.get('win_rate_pct', 0):.1f}%")
+        om4.metric("Holdout trades", str(oos_test["closed_test_trades"]))
+        if oos_test.get("sample_warning"):
+            st.warning(oos_test["sample_warning"])
+
+        wf_result = validation_result["walk_forward"]
+        st.markdown("#### Expanding-window walk-forward folds")
+        fold_rows = []
+        for fold in wf_result["folds"]:
+            test = fold["test"]
+            fm = test.get("metrics") or {}
+            fold_rows.append({
+                "Fold": fold["fold"],
+                "Training bars": fold["train_bars"],
+                "Test start": test["window_start"],
+                "Test end": test["window_end"],
+                "Test bars": test["test_bars"],
+                "Closed trades": test["closed_test_trades"],
+                "Return %": fm.get("total_return_pct", 0),
+                "Drawdown %": fm.get("max_drawdown_pct", 0),
+                "Win rate %": fm.get("win_rate_pct", 0),
+            })
+            if test.get("sample_warning"):
+                st.caption(f"Fold {fold['fold']}: {test['sample_warning']}")
+        st.dataframe(pd.DataFrame(fold_rows), use_container_width=True)
+        st.caption(
+            f"Combined test-window closed trades: {wf_result['total_closed_test_trades']}. "
+            "Fold metrics are historical simulation diagnostics; no parameter tuning or "
+            "model fitting is performed by this validation layer."
+        )
+    else:
+        st.info("Run chronological validation to measure the final holdout and forward folds.")
+
     if report.get("warnings"):
         st.warning("Warnings")
         for w in report["warnings"]:
@@ -578,7 +864,7 @@ def render_report(report: dict, selected_mode: str) -> None:
         hidden_fields = {"chart", "signal", "trade_plan", "confidence"}
         st.json({k: v for k, v in report.items() if k not in hidden_fields})
 
-    st.info("Educational market research only. No buy/sell calls, trade plans, order execution, or profit claims are provided.")
+    st.info("Educational market research only. Directional analysis labels and hypothetical trade-plan references are not guarantees or personalized instructions. No broker order execution is enabled.")
 
 
 # --- Main area ---

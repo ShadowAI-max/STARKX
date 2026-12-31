@@ -33,4 +33,47 @@ jobs:
       - name: Compile Python modules
         run: python -m compileall -q analysis app config intelligence tests
       - name: Run test suite
-        run: python -m pytest -q tests
+        run: python -m pytest -q tests --junitxml=pytest-results.xml
+      - name: Add exact pytest counts to job summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path("pytest-results.xml")
+          summary = Path(os.environ["GITHUB_STEP_SUMMARY"])
+
+          if not report.exists():
+              summary.write_text(
+                  "## Pytest results\n\n"
+                  "JUnit report was not generated; pytest may not have started.\n",
+                  encoding="utf-8",
+              )
+              raise SystemExit(0)
+
+          root = ET.parse(report).getroot()
+          suites = root.findall("testsuite") if root.tag == "testsuites" else [root]
+
+          def count(attribute):
+              return sum(int(suite.attrib.get(attribute, 0)) for suite in suites)
+
+          total = count("tests")
+          failures = count("failures")
+          errors = count("errors")
+          skipped = count("skipped")
+          passed = total - failures - errors - skipped
+
+          summary.write_text(
+              "## Pytest results\n\n"
+              "| Result | Count |\n"
+              "|---|---:|\n"
+              f"| Passed | **{passed}** |\n"
+              f"| Failed | **{failures}** |\n"
+              f"| Errors | **{errors}** |\n"
+              f"| Skipped | **{skipped}** |\n"
+              f"| **Total** | **{total}** |\n",
+              encoding="utf-8",
+          )
+          PY
