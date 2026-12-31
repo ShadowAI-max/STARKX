@@ -18,6 +18,7 @@ from config.settings import MT5Settings, IndependentGoldSettings
 from intelligence.live_market_analyst import LiveMarketAnalyst
 from intelligence.independent_gold_analyst import IndependentGoldAnalyst
 from intelligence.backtester import BacktestConfig, run_backtest
+from intelligence.validation import run_out_of_sample_validation, run_walk_forward_validation
 from intelligence.independent_gold_data import IndependentGoldDataClient, IndependentGoldDataSettings, IndependentDataError
 from app.dashboard_support import (
     get_market_registry,
@@ -734,6 +735,116 @@ def render_report(report: dict, selected_mode: str) -> None:
             st.caption("Results depend on this selected historical sample and the stated cost assumptions. They do not establish future performance.")
     else:
         st.info("At least 60 observed candles are required before a historical simulation can run.")
+
+    # Chronological validation: final holdout plus expanding-window forward folds.
+    st.markdown("### Walk-forward & out-of-sample validation")
+    st.caption(
+        "Chronological, simulation-only evaluation. The final holdout is kept separate; "
+        "walk-forward folds use only data available up to each fold end. These diagnostics "
+        "do not prove future performance. GC=F is a futures proxy, not exact spot XAUUSD."
+    )
+    validation_config = BacktestConfig(
+        initial_capital=10_000.0,
+        position_size=0.10,
+        spread=0.0002,
+        commission=0.0004,
+        slippage=0.0001,
+        allow_short=True,
+        smc_filter_mode=filter_mode,
+    )
+    validation_key = (
+        f"starkx_validation::{report.get('primary_timeframe', 'H1')}::"
+        f"{last_bar}::{filter_mode}"
+    )
+    v1, v2, v3 = st.columns(3)
+    with v1:
+        holdout_fraction = st.selectbox(
+            "Final holdout size",
+            options=[0.15, 0.20, 0.25, 0.30],
+            index=1,
+            format_func=lambda value: f"{int(value * 100)}%",
+            key=f"{validation_key}::holdout",
+        )
+    with v2:
+        fold_count = st.selectbox(
+            "Walk-forward folds",
+            options=[3, 4, 5],
+            index=1,
+            key=f"{validation_key}::folds",
+        )
+    with v3:
+        embargo_bars = st.selectbox(
+            "Embargo bars",
+            options=[0, 1, 2, 3],
+            index=1,
+            key=f"{validation_key}::embargo",
+        )
+    if st.button("Run chronological validation", key=f"run_{validation_key}"):
+        try:
+            with st.spinner("Running final holdout and expanding-window validation..."):
+                oos = run_out_of_sample_validation(
+                    backtest_df,
+                    config=validation_config,
+                    test_fraction=holdout_fraction,
+                    min_train_bars=60,
+                )
+                wf = run_walk_forward_validation(
+                    backtest_df,
+                    config=validation_config,
+                    n_splits=fold_count,
+                    min_train_bars=max(60, min(120, len(backtest_df) // 2)),
+                    embargo_bars=embargo_bars,
+                )
+                st.session_state[validation_key] = {"oos": oos, "walk_forward": wf}
+        except Exception as exc:
+            st.error(f"Chronological validation failed: {exc}")
+
+    validation_result = st.session_state.get(validation_key)
+    if validation_result:
+        oos_test = validation_result["oos"]["test"]
+        oos_metrics = oos_test.get("metrics") or {}
+        st.markdown("#### Final unseen holdout")
+        st.caption(
+            f"Training/warm-up: {validation_result['oos']['split']['train_bars']} bars · "
+            f"Holdout: {oos_test['test_bars']} bars · "
+            f"Closed in-window trades: {oos_test['closed_test_trades']} · "
+            f"Excluded boundary-crossing trades: {oos_test['excluded_boundary_trades']}"
+        )
+        om1, om2, om3, om4 = st.columns(4)
+        om1.metric("Holdout return", f"{oos_metrics.get('total_return_pct', 0):.2f}%")
+        om2.metric("Holdout drawdown", f"{oos_metrics.get('max_drawdown_pct', 0):.2f}%")
+        om3.metric("Holdout win rate", f"{oos_metrics.get('win_rate_pct', 0):.1f}%")
+        om4.metric("Holdout trades", str(oos_test["closed_test_trades"]))
+        if oos_test.get("sample_warning"):
+            st.warning(oos_test["sample_warning"])
+
+        wf_result = validation_result["walk_forward"]
+        st.markdown("#### Expanding-window walk-forward folds")
+        fold_rows = []
+        for fold in wf_result["folds"]:
+            test = fold["test"]
+            fm = test.get("metrics") or {}
+            fold_rows.append({
+                "Fold": fold["fold"],
+                "Training bars": fold["train_bars"],
+                "Test start": test["window_start"],
+                "Test end": test["window_end"],
+                "Test bars": test["test_bars"],
+                "Closed trades": test["closed_test_trades"],
+                "Return %": fm.get("total_return_pct", 0),
+                "Drawdown %": fm.get("max_drawdown_pct", 0),
+                "Win rate %": fm.get("win_rate_pct", 0),
+            })
+            if test.get("sample_warning"):
+                st.caption(f"Fold {fold['fold']}: {test['sample_warning']}")
+        st.dataframe(pd.DataFrame(fold_rows), use_container_width=True)
+        st.caption(
+            f"Combined test-window closed trades: {wf_result['total_closed_test_trades']}. "
+            "Fold metrics are historical simulation diagnostics; no parameter tuning or "
+            "model fitting is performed by this validation layer."
+        )
+    else:
+        st.info("Run chronological validation to measure the final holdout and forward folds.")
 
     if report.get("warnings"):
         st.warning("Warnings")
