@@ -668,7 +668,7 @@ def render_report(report: dict, selected_mode: str) -> None:
         hidden_fields = {"chart", "signal", "trade_plan", "confidence"}
         st.json({k: v for k, v in report.items() if k not in hidden_fields})
 
-    st.info("Educational market research only. No buy/sell calls, trade plans, order execution, or profit claims are provided.")
+    st.info("Educational market research only. Directional analysis labels and hypothetical trade-plan references are not guarantees or personalized instructions. No broker order execution is enabled.")
 
 
 # --- Main area ---
