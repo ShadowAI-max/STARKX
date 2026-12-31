@@ -13,6 +13,7 @@ STARKX is a research dashboard for inspecting gold-market data, technical indica
 - **Optional analysis intervals:** M5 and M10 can be added to the Independent Gold timeframe list. M5 uses Yahoo's 5-minute candles; M10 is aggregated only from pairs of completed M5 candles, and incomplete pairs are omitted. They are not enabled by default to limit requests to the unofficial free provider.
 - **Separate chart views:** M5 and M10 remain available as chart-only visual requests, independent of the analysis timeframe selection.
 - **Historical simulation:** Optional dashboard panel with baseline signals and an experimental SMC conflict filter. Entries are simulated on the next bar open with user-configured-in-code spread, commission and slippage assumptions; results are hypothetical. Multi-timeframe historical consensus only includes candles whose full duration has elapsed by the primary candle close, treating source timestamps as candle-open times.
+- **Chronological validation:** Final contiguous out-of-sample holdout plus expanding-window walk-forward folds, with configurable embargo bars, disjoint test windows, causal prefix replay, boundary-crossing trade exclusions, test-only metrics, and small-sample warnings. This replays the fixed rule engine; it does not train or tune a model. Validation is exposed in the dashboard and `intelligence/validation.py`.
 - **Execution:** Disabled. STARKX does not connect to a broker for order placement or place orders.
 
 ## Important data limitations
