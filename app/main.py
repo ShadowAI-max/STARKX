@@ -523,9 +523,14 @@ def render_report(report: dict, selected_mode: str) -> None:
         rr1.metric("Reward / risk 1", f'{signal_view["risk_reward_1"]:.2f}R' if signal_view["risk_reward_1"] is not None else "N/A")
         rr2.metric("Reward / risk 2", f'{signal_view["risk_reward_2"]:.2f}R' if signal_view["risk_reward_2"] is not None else "N/A")
         if signal_view.get("entry_zone_low") is not None and signal_view.get("entry_zone_high") is not None:
-            st.caption(f"Entry zone: {signal_view[\"entry_zone_source\"] or \"SMC zone\"} · {_fmt_price(signal_view[\"entry_zone_low\"])}–{_fmt_price(signal_view[\"entry_zone_high\"])} · {signal_view[\"entry_type\"]}")
+            entry_source = signal_view.get("entry_zone_source") or "SMC zone"
+            entry_low = signal_view["entry_zone_low"]
+            entry_high = signal_view["entry_zone_high"]
+            entry_type = signal_view.get("entry_type", "SMC_RETEST_REFERENCE")
+            st.caption(f"Entry zone: {entry_source} · {_fmt_price(entry_low)}–{_fmt_price(entry_high)} · {entry_type}")
         else:
-            st.caption(f"Entry reference: {signal_view.get(\"entry_type\", \"LATEST_CLOSE_REFERENCE\")}. No nearby supportive SMC retest zone qualified.")
+            entry_type = signal_view.get("entry_type") or "LATEST_CLOSE_REFERENCE"
+            st.caption(f"Entry reference: {entry_type}. No nearby supportive SMC retest zone qualified.")
         st.caption("These are hypothetical levels, not executable orders or personalized instructions.")
         for note in signal_view["plan_notes"]:
             st.write(f"- {note}")
