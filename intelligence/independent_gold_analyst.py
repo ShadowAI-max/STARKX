@@ -245,13 +245,28 @@ def compute_confidence(signal_result: Dict[str, Any], structure: Dict[str, Any],
         if item.get("status") in {"UNMITIGATED", "MITIGATED"}
     ]
     if signal in {"BUY", "SELL"} and active_blocks:
-        latest_block = active_blocks[-1]
+        latest_block = max(active_blocks, key=lambda item: item.get("displacement_at", ""))
         if latest_block.get("direction") == expected_direction:
             score += 2
             reasons.append(f"Latest active {expected_direction.lower()} order-block candidate supports confluence.")
         else:
             score -= 2
             reasons.append(f"Latest active {latest_block.get('direction', 'opposing').lower()} order-block candidate conflicts with confluence.")
+
+    sweep = smart_money.get("liquidity_sweeps") or {}
+    sweep_class = sweep.get("classification")
+    if signal == "BUY" and sweep_class == "POTENTIAL_DOWNSIDE_LIQUIDITY_SWEEP":
+        score += 3
+        reasons.append("Potential downside liquidity sweep supports bullish reversal context.")
+    elif signal == "SELL" and sweep_class == "POTENTIAL_UPSIDE_LIQUIDITY_SWEEP":
+        score += 3
+        reasons.append("Potential upside liquidity sweep supports bearish reversal context.")
+    elif signal == "BUY" and sweep_class == "POTENTIAL_UPSIDE_LIQUIDITY_SWEEP":
+        score -= 3
+        reasons.append("Potential upside liquidity sweep conflicts with bullish confluence.")
+    elif signal == "SELL" and sweep_class == "POTENTIAL_DOWNSIDE_LIQUIDITY_SWEEP":
+        score -= 3
+        reasons.append("Potential downside liquidity sweep conflicts with bearish confluence.")
 
     score = max(0, min(100, int(round(score))))
     if score >= 75:
@@ -432,6 +447,7 @@ class IndependentGoldAnalyst:
         sr = detect_support_resistance(primary_analyzed)
         advanced_structure = analyze_advanced_market_structure(primary_analyzed)
         smart_money_concepts = analyze_smart_money_concepts(primary_analyzed)
+        smart_money_concepts["liquidity_sweeps"] = advanced_structure.get("liquidity_sweeps", {})
         signal_result = generate_signal(primary_analyzed, multi_timeframe=consensus, use_precomputed_indicators=True)
         trade_plan = calculate_trade_plan(signal_result, primary_analyzed, display_symbol, structure=structure, sr=sr)
         confidence = compute_confidence(signal_result, structure, sr, smart_money=smart_money_concepts)
