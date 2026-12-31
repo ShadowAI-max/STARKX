@@ -8,6 +8,7 @@ STARKX is a research dashboard for inspecting gold-market data, technical indica
 - **Independent data mode:** Yahoo Finance public chart endpoint using `GC=F` (COMEX gold futures) as a free proxy.
 - **Legacy mode:** Local MetaTrader 5 data adapter for environments that already have a supported MT5 terminal.
 - **Analysis:** OHLC validation, technical indicators, market structure, support/resistance observations, multi-timeframe summaries, data-quality checks, and historical charting.
+- **Smart Money Concepts (heuristic):** Three-candle FVG/inverse-FVG observations, displacement-based order-block candidates, rolling-range premium/discount location, liquidity-sweep observations, and estimated candle-based Volume Profile. These are descriptive heuristics, not proof of institutional activity.
 - **Optional analysis intervals:** M5 and M10 can be added to the Independent Gold timeframe list. M5 uses Yahoo's 5-minute candles; M10 is aggregated only from pairs of completed M5 candles, and incomplete pairs are omitted. They are not enabled by default to limit requests to the unofficial free provider.
 - **Separate chart views:** M5 and M10 remain available as chart-only visual requests, independent of the analysis timeframe selection.
 - **Execution:** Disabled. STARKX does not place orders.
