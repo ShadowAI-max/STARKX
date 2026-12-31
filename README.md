@@ -12,7 +12,7 @@ STARKX is a research dashboard for inspecting gold-market data, technical indica
 - **Smart Money Concepts (heuristic):** Three-candle FVG/inverse-FVG observations, displacement-based order-block candidates, rolling-range premium/discount location, liquidity-sweep observations, and estimated candle-based Volume Profile. These are descriptive heuristics, not proof of institutional activity.
 - **Optional analysis intervals:** M5 and M10 can be added to the Independent Gold timeframe list. M5 uses Yahoo's 5-minute candles; M10 is aggregated only from pairs of completed M5 candles, and incomplete pairs are omitted. They are not enabled by default to limit requests to the unofficial free provider.
 - **Separate chart views:** M5 and M10 remain available as chart-only visual requests, independent of the analysis timeframe selection.
-- **Historical simulation:** Optional dashboard panel with baseline signals and an experimental SMC conflict filter. Entries are simulated on the next bar open with user-configured-in-code spread, commission and slippage assumptions; results are hypothetical.
+- **Historical simulation:** Optional dashboard panel with baseline signals and an experimental SMC conflict filter. Entries are simulated on the next bar open with user-configured-in-code spread, commission and slippage assumptions; results are hypothetical. Multi-timeframe historical consensus only includes candles whose full duration has elapsed by the primary candle close, treating source timestamps as candle-open times.
 - **Execution:** Disabled. STARKX does not connect to a broker for order placement or place orders.
 
 ## Important data limitations
