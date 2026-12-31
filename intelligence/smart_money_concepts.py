@@ -129,11 +129,14 @@ def detect_fair_value_gaps(
 
     bullish = bullish[-10:]
     bearish = bearish[-10:]
-    inversions = [
-        {**item, "inversion": item["status"]}
-        for item in bullish + bearish
-        if item["status"].startswith("INVERTED_")
-    ]
+    inversions = sorted(
+        [
+            {**item, "inversion": item["status"]}
+            for item in bullish + bearish
+            if item["status"].startswith("INVERTED_")
+        ],
+        key=lambda item: item["formed_bar"],
+    )
     return {
         "status": "ANALYZED",
         "bullish_gaps": bullish,
