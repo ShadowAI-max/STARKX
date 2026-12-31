@@ -7,11 +7,13 @@ STARKX is a research dashboard for inspecting gold-market data, technical indica
 - **Implemented market:** Gold only.
 - **Independent data mode:** Yahoo Finance public chart endpoint using `GC=F` (COMEX gold futures) as a free proxy.
 - **Legacy mode:** Local MetaTrader 5 data adapter for environments that already have a supported MT5 terminal.
-- **Analysis:** OHLC validation, technical indicators, market structure, support/resistance observations, multi-timeframe summaries, data-quality checks, and historical charting.
+- **Analysis and signal labels:** OHLC validation, technical indicators, market structure, support/resistance observations, multi-timeframe summaries, data-quality checks, and explainable BUY/SELL/WAIT research signals.
+- **Hypothetical trade plans:** Entry references use a nearby supportive FVG or unmitigated order-block retest zone when available within two ATRs; otherwise they fall back to the latest observed close. SL/TP references use ATR and observed support/resistance. These are not executable orders or personalized instructions.
 - **Smart Money Concepts (heuristic):** Three-candle FVG/inverse-FVG observations, displacement-based order-block candidates, rolling-range premium/discount location, liquidity-sweep observations, and estimated candle-based Volume Profile. These are descriptive heuristics, not proof of institutional activity.
 - **Optional analysis intervals:** M5 and M10 can be added to the Independent Gold timeframe list. M5 uses Yahoo's 5-minute candles; M10 is aggregated only from pairs of completed M5 candles, and incomplete pairs are omitted. They are not enabled by default to limit requests to the unofficial free provider.
 - **Separate chart views:** M5 and M10 remain available as chart-only visual requests, independent of the analysis timeframe selection.
-- **Execution:** Disabled. STARKX does not place orders.
+- **Historical simulation:** Optional dashboard panel with baseline signals and an experimental SMC conflict filter. Entries are simulated on the next bar open with user-configured-in-code spread, commission and slippage assumptions; results are hypothetical.
+- **Execution:** Disabled. STARKX does not connect to a broker for order placement or place orders.
 
 ## Important data limitations
 
@@ -69,4 +71,4 @@ GitHub Actions runs the test suite and Python compilation checks on pushes to `m
 
 ## Safety and limitations
 
-STARKX is an educational/research project, not a broker, exchange, investment service, or source of personalized financial advice. Market data and technical indicators cannot guarantee future outcomes. No order execution is implemented. Do not place credentials, account identifiers, or other secrets in source files or issue comments.
+STARKX is an educational/research project, not a broker, exchange, investment service, or source of personalized financial advice. Directional signal labels, confluence scores, and hypothetical entry/SL/TP references are heuristic observations, not win probabilities or guarantees. Historical simulation does not establish future performance. No broker order execution is implemented. Do not place credentials, account identifiers, or other secrets in source files or issue comments.
