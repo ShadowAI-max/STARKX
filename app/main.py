@@ -17,6 +17,7 @@ import pandas as pd
 from config.settings import MT5Settings, IndependentGoldSettings
 from intelligence.live_market_analyst import LiveMarketAnalyst
 from intelligence.independent_gold_analyst import IndependentGoldAnalyst
+from intelligence.backtester import BacktestConfig, run_backtest
 from intelligence.independent_gold_data import IndependentGoldDataClient, IndependentGoldDataSettings, IndependentDataError
 from app.dashboard_support import (
     get_market_registry,
@@ -656,6 +657,74 @@ def render_report(report: dict, selected_mode: str) -> None:
                 st.caption("Independent mode uses GC=F COMEX gold futures proxy candles, not exact spot XAUUSD. M5/M10 are chart-only and excluded from analyst calculations.")
     except Exception as exc:
         st.warning(f"Chart unavailable: {exc}")
+
+    # Optional historical simulation: uses only the observed candles in this report.
+    backtest_df = (report.get("chart") or {}).get("candles")
+    st.markdown("### Historical Strategy Simulation")
+    st.caption("Historical simulation only. It is not a forecast, does not use future candles for signals, and does not place orders. Spread and commission are generic assumptions, not verified broker costs.")
+    if isinstance(backtest_df, pd.DataFrame) and len(backtest_df) >= 60:
+        filter_label = st.selectbox(
+            "Signal model",
+            options=["Baseline signal engine", "Conservative SMC conflict filter (experimental)"],
+            index=0,
+            key=f"starkx_backtest_filter::{report.get('primary_timeframe', 'H1')}",
+        )
+        filter_mode = "avoid_conflicts" if filter_label.startswith("Conservative") else "off"
+        last_bar = str(backtest_df.index[-1])
+        backtest_key = f"starkx_backtest::{report.get('primary_timeframe', 'H1')}::{last_bar}::{filter_mode}"
+        if st.button("Run historical simulation", key=f"run_{backtest_key}"):
+            try:
+                with st.spinner("Simulating historical signals and next-bar fills..."):
+                    result = run_backtest(
+                        backtest_df,
+                        config=BacktestConfig(
+                            initial_capital=10_000.0,
+                            position_size=0.10,
+                            spread=0.0002,
+                            commission=0.0004,
+                            slippage=0.0001,
+                            allow_short=True,
+                            smc_filter_mode=filter_mode,
+                        ),
+                        metadata={
+                            "symbol": report.get("symbol"),
+                            "source_symbol": report.get("source_symbol"),
+                            "source": report.get("source"),
+                            "timeframe": report.get("primary_timeframe"),
+                            "data_type": "observed_historical_ohlcv",
+                        },
+                    )
+                    st.session_state[backtest_key] = result
+            except Exception as exc:
+                st.error(f"Historical simulation failed: {exc}")
+
+        backtest_result = st.session_state.get(backtest_key)
+        if backtest_result:
+            metrics = backtest_result.get("metrics") or {}
+            st.caption(f"Model: {filter_label} · Bars: {backtest_result.get('data', {}).get('bars', 0)} · Simulated trades only")
+            b1, b2, b3, b4 = st.columns(4)
+            b1.metric("Simulated return", f"{metrics.get('total_return_pct', 0):.2f}%")
+            b2.metric("Maximum drawdown", f"{metrics.get('max_drawdown_pct', 0):.2f}%")
+            b3.metric("Win rate", f"{metrics.get('win_rate_pct', 0):.1f}%")
+            b4.metric("Closed trades", str(metrics.get("number_of_trades", 0)))
+            b5, b6 = st.columns(2)
+            b5.metric("Profit factor", str(metrics.get("profit_factor", "N/A")))
+            b6.metric("Final simulated equity", f"{metrics.get('final_equity', 0):,.2f}")
+            summary = backtest_result.get("signal_summary") or {}
+            st.write("**Signal counts:**", summary)
+            with st.expander("Simulated equity curve"):
+                equity_points = backtest_result.get("equity_curve") or []
+                if equity_points:
+                    equity_frame = pd.DataFrame(equity_points)
+                    equity_frame["time"] = pd.to_datetime(equity_frame["time"], errors="coerce")
+                    equity_frame = equity_frame.dropna(subset=["time"]).set_index("time")
+                    if not equity_frame.empty:
+                        st.line_chart(equity_frame["equity"])
+                else:
+                    st.info("No equity-curve points were produced.")
+            st.caption("Results depend on this selected historical sample and the stated cost assumptions. They do not establish future performance.")
+    else:
+        st.info("At least 60 observed candles are required before a historical simulation can run.")
 
     if report.get("warnings"):
         st.warning("Warnings")
