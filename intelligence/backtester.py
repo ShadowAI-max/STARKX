@@ -598,6 +598,36 @@ def run_backtest(
     return report
 
 
+def _timeframe_duration(tf: str) -> pd.Timedelta:
+    """Return a fixed bar duration for common intraday/daily timeframe labels."""
+    label = str(tf).upper().strip()
+    if not label:
+        raise ValueError("timeframe label must not be empty")
+
+    units = {"M": "minutes", "MIN": "minutes", "H": "hours", "HR": "hours", "D": "days", "W": "weeks"}
+    number = ""
+    unit = ""
+    for char in label:
+        if char.isdigit() and not unit:
+            number += char
+        else:
+            unit += char
+    if not number or unit not in units:
+        number = ""
+        unit = ""
+        for char in reversed(label):
+            if char.isdigit():
+                number = char + number
+            else:
+                unit = char + unit
+    if not number or unit not in units:
+        raise ValueError(f"unsupported timeframe label for safe MTF alignment: {tf!r}")
+    amount = int(number)
+    if amount <= 0:
+        raise ValueError(f"timeframe duration must be positive: {tf!r}")
+    return pd.Timedelta(**{units[unit]: amount})
+
+
 def run_multi_timeframe_backtest(
     data_by_timeframe: Dict[str, pd.DataFrame],
     primary_timeframe: str,
@@ -605,8 +635,9 @@ def run_multi_timeframe_backtest(
 ) -> Dict[str, Any]:
     """Backtest primary timeframe using consensus from higher/lower timeframes.
 
-    To prevent look-ahead bias, consensus for a primary bar uses only timeframe
-    rows with timestamps <= the primary bar timestamp.
+    To prevent look-ahead bias, candle indexes are treated as bar-open times.
+    A timeframe candle is visible only after its full duration has elapsed by the
+    close of the current primary bar.
     """
     if primary_timeframe not in data_by_timeframe:
         raise ValueError("primary_timeframe must exist in data_by_timeframe")
@@ -619,15 +650,18 @@ def run_multi_timeframe_backtest(
         analyzed_by_tf[tf] = calculate_indicators(_validate_ohlcv(df))
 
     primary = analyzed_by_tf[primary_timeframe]
+    durations = {tf: _timeframe_duration(tf) for tf in analyzed_by_tf}
+    primary_duration = durations[primary_timeframe]
     mtf_by_index: Dict[Any, Dict[str, Any]] = {}
 
     for ts in primary.index:
-        # Build time-aligned snapshot per timeframe (no future rows)
+        # Indexes represent candle OPEN times. At the primary candle close,
+        # only timeframe candles whose close time has elapsed are observable.
+        primary_close_time = ts + primary_duration
         snapshot: Dict[str, pd.DataFrame] = {}
         for tf, tf_df in analyzed_by_tf.items():
-            # select rows up to and including current primary timestamp
-            # assumes comparable datetime indexes
-            visible = tf_df.loc[tf_df.index <= ts]
+            close_times = tf_df.index + durations[tf]
+            visible = tf_df.loc[close_times <= primary_close_time]
             if not visible.empty:
                 snapshot[tf] = visible
         reports = analyze_timeframes(snapshot)
@@ -637,9 +671,9 @@ def run_multi_timeframe_backtest(
     report["multi_timeframe"] = {
         "primary_timeframe": primary_timeframe,
         "timeframes_used": sorted(analyzed_by_tf.keys()),
-        "mode": "time-aligned consensus (no look-ahead)",
+        "mode": "candle-close-aligned consensus (no look-ahead)",
     }
-    report["notes"].append("Multi-timeframe consensus was time-aligned per bar to prevent look-ahead bias.")
+    report["notes"].append("Multi-timeframe consensus includes only candles fully closed by the primary candle close; indexes are treated as candle-open times.")
     return report
 
 
