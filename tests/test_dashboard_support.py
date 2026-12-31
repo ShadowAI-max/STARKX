@@ -118,7 +118,10 @@ def test_signal_display_payload_exposes_only_valid_directional_plan():
         },
         "confidence": {"score": 82, "label": "HIGH"},
         "trade_plan": {
-            "status": "OK", "entry_price": 2000.0, "stop_loss": 1990.0,
+            "status": "OK", "entry_price": 2000.0,
+            "entry_zone_low": 1999.0, "entry_zone_high": 2001.0,
+            "entry_zone_source": "Fair Value Gap", "entry_type": "FVG_RETEST_REFERENCE",
+            "stop_loss": 1990.0,
             "take_profit": 2015.0, "take_profit_2": 2020.0,
             "risk_reward_1": 1.5, "risk_reward_2": 2.0,
             "notes": ["Hypothetical levels"],
