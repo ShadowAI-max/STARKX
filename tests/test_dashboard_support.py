@@ -151,7 +151,7 @@ def test_signal_display_payload_blocks_stale_directional_signal_and_levels():
     assert payload["plan_available"] is False
     assert payload["entry_price"] is None
     assert payload["stop_loss"] is None
-    assert payload["confidence_score"] == 90
+    assert payload["confidence_score"] is None
     assert "stale" in payload["reasons"][0].lower()
 
 
@@ -167,5 +167,20 @@ def test_signal_display_payload_rejects_misordered_or_nonfinite_plan():
     }
     payload = build_signal_display_payload(report)
     assert payload["signal"] == "BUY"
+    assert payload["plan_available"] is False
+    assert payload["entry_price"] is None
+
+
+
+def test_signal_display_payload_rejects_second_target_on_wrong_side():
+    report = {
+        "status": "OK",
+        "signal": {"signal": "BUY", "strength": 60},
+        "trade_plan": {
+            "status": "OK", "entry_price": 2000.0, "stop_loss": 1990.0,
+            "take_profit": 2015.0, "take_profit_2": 2010.0,
+        },
+    }
+    payload = build_signal_display_payload(report)
     assert payload["plan_available"] is False
     assert payload["entry_price"] is None
