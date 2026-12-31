@@ -116,16 +116,17 @@ class TestBacktestNoLookahead:
             assert last_time == df.index[length - 1]
         assert report["status"] == "OK"
 
-    def test_multi_timeframe_uses_only_past_rows(self, monkeypatch):
-        idx = pd.date_range("2024-01-01", periods=5, freq="D", tz="UTC")
+    def test_multi_timeframe_uses_only_fully_closed_rows(self, monkeypatch):
+        idx = pd.date_range("2024-01-01", periods=6, freq="D", tz="UTC")
         primary = pd.DataFrame({
-            "open": [100, 101, 102, 103, 104],
-            "high": [101, 102, 103, 104, 105],
-            "low":  [ 99, 100, 101, 102, 103],
-            "close":[100, 101, 102, 103, 104],
-            "volume":[100]*5,
+            "open": [100,  101, 102, 103, 104, 105],
+            "high": [101,  102, 103, 104, 105, 106],
+            "low":  [ 99,  100, 101, 102, 103, 104],
+            "close":[100,  101, 102, 103, 104, 105],
+            "volume":[100]*6,
         }, index=idx)
-        # higher timeframe has a future row that must not be used for early bars
+        # Two-day candles are indexed by their OPEN time. The Jan 1 candle
+        # is not complete until Jan 3; the Jan 3 candle is not complete until Jan 5.
         htf_idx = pd.date_range("2024-01-01", periods=3, freq="2D", tz="UTC")
         htf = pd.DataFrame({
             "open": [100, 102, 104],
@@ -138,25 +139,35 @@ class TestBacktestNoLookahead:
         captured = []
 
         def fake_analyze_timeframes(snapshot):
-            # record which timestamps were visible per timeframe
             captured.append({tf: list(d.index) for tf, d in snapshot.items()})
             return {tf: {"status": "INSUFFICIENT DATA"} for tf in snapshot}
 
         monkeypatch.setattr(backtester, "analyze_timeframes", fake_analyze_timeframes)
-        # also force WAIT signals to keep it simple
-        monkeypatch.setattr(backtester, "generate_signal", lambda *a, **k: {"signal": "WAIT", "strength": 0, "bias": "NEUTRAL", "reasons": [], "conflicts": [], "consensus": {}})
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda *a, **k: {"signal": "WAIT", "strength": 0, "bias": "NEUTRAL", "reasons": [], "conflicts": [], "consensus": {}},
+        )
 
         report = run_multi_timeframe_backtest({"1d": primary, "2d": htf}, primary_timeframe="1d")
         assert report["status"] == "OK"
-        # For first primary bar (2024-01-01), 2d should only include 2024-01-01
-        assert captured[0]["2d"] == [htf_idx[0]]
-        # For second bar (2024-01-02), still only 2024-01-01 for 2d (2024-01-03 is future relative to 01-02? 2d index has 01-01,01-03,01-05)
+
+        # Jan 1 primary bar closes Jan 2: no two-day candle has closed yet.
+        assert captured[0].get("2d", []) == []
+        # Jan 2 primary bar closes Jan 3: Jan 1 two-day candle is now complete.
         assert captured[1]["2d"] == [htf_idx[0]]
-        # For third bar (2024-01-03), 2d can include 01-01 and 01-03
-        assert captured[2]["2d"] == [htf_idx[0], htf_idx[1]]
-        # Never include future 01-05 for bars before 01-05
-        for snap in captured[:4]:
-            assert htf_idx[2] not in snap.get("2d", [])
+        # Jan 3 primary bar closes Jan 4: Jan 3 two-day candle is still incomplete.
+        assert captured[2]["2d"] == [htf_idx[0]]
+        # Jan 4 primary bar closes Jan 5: Jan 3 two-day candle becomes available.
+        assert captured[3]["2d"] == [htf_idx[0], htf_idx[1]]
+        # Jan 5 primary bar closes Jan 6: Jan 5 two-day candle is still incomplete.
+        assert captured[4]["2d"] == [htf_idx[0], htf_idx[1]]
+        assert captured[5]["2d"] == [htf_idx[0], htf_idx[1], htf_idx[2]]
+
+    def test_multi_timeframe_rejects_unknown_duration_label(self):
+        df = make_ohlcv_df(n=60, freq="h")
+        with pytest.raises(ValueError, match="unsupported timeframe"):
+            run_multi_timeframe_backtest({"1h": df, "custom": df}, primary_timeframe="1h")
 
 
 class TestBacktestSimulation:
