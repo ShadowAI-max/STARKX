@@ -263,6 +263,69 @@ def mark_report_stale(report: Dict[str, Any], reason: str) -> Dict[str, Any]:
     out["warnings"] = warnings
     return out
 
+
+def build_signal_display_payload(report: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a validated, display-safe signal payload; never revive stale signals."""
+    report = report if isinstance(report, dict) else {}
+    signal_data = report.get("signal") if isinstance(report.get("signal"), dict) else {}
+    plan = report.get("trade_plan") if isinstance(report.get("trade_plan"), dict) else {}
+    confidence = report.get("confidence") if isinstance(report.get("confidence"), dict) else {}
+    market_data = report.get("market_data_status") if isinstance(report.get("market_data_status"), dict) else {}
+
+    signal = str(signal_data.get("signal", "WAIT") or "WAIT").upper()
+    blocked = report.get("status") != "OK" or market_data.get("is_stale") is True
+    if blocked or signal not in {"BUY", "SELL", "WAIT"}:
+        signal = "WAIT"
+
+    def finite_number(value: Any) -> Optional[float]:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if number != number or number in (float("inf"), float("-inf")):
+            return None
+        return number
+
+    strength = finite_number(signal_data.get("strength"))
+    confidence_score = finite_number(confidence.get("score"))
+    entry = finite_number(plan.get("entry_price"))
+    stop = finite_number(plan.get("stop_loss"))
+    target = finite_number(plan.get("take_profit"))
+    target_2 = finite_number(plan.get("take_profit_2"))
+    risk_reward_1 = finite_number(plan.get("risk_reward_1"))
+    risk_reward_2 = finite_number(plan.get("risk_reward_2"))
+
+    ordered_plan = (
+        plan.get("status") == "OK"
+        and signal in {"BUY", "SELL"}
+        and entry is not None and stop is not None and target is not None
+        and ((signal == "BUY" and stop < entry < target)
+             or (signal == "SELL" and stop > entry > target))
+    )
+    reasons = (
+        ["Current data is unavailable or stale; no current directional signal is displayed."]
+        if blocked else [str(item) for item in (signal_data.get("reasons") or []) if item]
+    )
+    return {
+        "signal": signal,
+        "blocked": blocked,
+        "strength": strength,
+        "confidence_score": confidence_score,
+        "confidence_label": str(confidence.get("label") or "NOT_REPORTED"),
+        "reasons": reasons,
+        "conflicts": [str(item) for item in (signal_data.get("conflicts") or []) if item],
+        "risk_warnings": [str(item) for item in (signal_data.get("risk_warnings") or []) if item],
+        "plan_available": bool(ordered_plan and not blocked),
+        "entry_price": entry if ordered_plan and not blocked else None,
+        "stop_loss": stop if ordered_plan and not blocked else None,
+        "take_profit": target if ordered_plan and not blocked else None,
+        "take_profit_2": target_2 if ordered_plan and not blocked else None,
+        "risk_reward_1": risk_reward_1 if ordered_plan and not blocked else None,
+        "risk_reward_2": risk_reward_2 if ordered_plan and not blocked else None,
+        "plan_notes": [str(item) for item in (plan.get("notes") or []) if item],
+    }
+
+
 def normalize_report_for_display(report: Dict[str, Any], mode: str) -> Dict[str, Any]:
     """Normalize common display fields across legacy MT5 and independent reports.
 
