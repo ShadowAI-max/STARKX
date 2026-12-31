@@ -302,6 +302,9 @@ def build_signal_display_payload(report: Dict[str, Any]) -> Dict[str, Any]:
     target_2 = finite_number(plan.get("take_profit_2"))
     risk_reward_1 = finite_number(plan.get("risk_reward_1"))
     risk_reward_2 = finite_number(plan.get("risk_reward_2"))
+    zone_low = finite_number(plan.get("entry_zone_low"))
+    zone_high = finite_number(plan.get("entry_zone_high"))
+    zone_valid = zone_low is not None and zone_high is not None and zone_low > 0 and zone_high >= zone_low and entry is not None and zone_low <= entry <= zone_high
     prices_positive = all(value is None or value > 0 for value in (entry, stop, target, target_2))
     targets_ordered = (
         target_2 is None
@@ -333,6 +336,11 @@ def build_signal_display_payload(report: Dict[str, Any]) -> Dict[str, Any]:
         "risk_warnings": [str(item) for item in (signal_data.get("risk_warnings") or []) if item],
         "plan_available": bool(ordered_plan and not blocked),
         "entry_price": entry if ordered_plan and not blocked else None,
+        "entry_type": str(plan.get("entry_type") or "NOT_REPORTED") if ordered_plan and not blocked else None,
+        "entry_zone_low": zone_low if ordered_plan and not blocked and zone_valid else None,
+        "entry_zone_high": zone_high if ordered_plan and not blocked and zone_valid else None,
+        "entry_zone_source": str(plan.get("entry_zone_source")) if ordered_plan and not blocked and zone_valid and plan.get("entry_zone_source") else None,
+        "plan_basis": str(plan.get("basis") or "") if ordered_plan and not blocked else "",
         "stop_loss": stop if ordered_plan and not blocked else None,
         "take_profit": target if ordered_plan and not blocked else None,
         "take_profit_2": target_2 if ordered_plan and not blocked else None,
