@@ -65,6 +65,8 @@ class TestBacktestConfig:
             BacktestConfig(stop_loss_pct=0).validate()
         with pytest.raises(ValueError):
             BacktestConfig(take_profit_pct=-1).validate()
+        with pytest.raises(ValueError):
+            BacktestConfig(smc_filter_mode="unknown").validate()
 
 
 class TestRunBacktestValidation:
@@ -600,3 +602,100 @@ class TestMultiTimeframeBacktest:
         # consensus dicts should have expected keys
         non_none = [x for x in received if isinstance(x, dict)]
         assert any("status" in x for x in non_none)
+
+
+
+class TestBacktestSMCFilter:
+    def test_smc_filter_blocks_buy_in_premium_range(self, monkeypatch):
+        df = make_ohlcv_df(n=12)
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda *a, **k: {
+                "signal": "BUY", "strength": 80, "bias": "BULLISH",
+                "reasons": ["Bullish indicator alignment"], "conflicts": [], "consensus": {},
+            },
+        )
+        monkeypatch.setattr(
+            backtester,
+            "analyze_smart_money_concepts",
+            lambda history: {
+                "premium_discount": {"zone": "PREMIUM"},
+                "fair_value_gaps": {"inverse_fvgs": []},
+            },
+        )
+        analyzed = backtester.calculate_indicators(df)
+        timeline = backtester._build_signal_timeline(
+            analyzed, BacktestConfig(smc_filter_mode="avoid_conflicts")
+        )
+        assert timeline[-1]["signal"] == "WAIT"
+        assert timeline[-1]["smc_filter"]["blocked"] is True
+        assert any("premium" in reason.lower() for reason in timeline[-1]["reasons"])
+
+    def test_smc_filter_preserves_buy_when_context_does_not_conflict(self, monkeypatch):
+        df = make_ohlcv_df(n=12)
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda *a, **k: {
+                "signal": "BUY", "strength": 80, "bias": "BULLISH",
+                "reasons": ["Bullish indicator alignment"], "conflicts": [], "consensus": {},
+            },
+        )
+        monkeypatch.setattr(
+            backtester,
+            "analyze_smart_money_concepts",
+            lambda history: {
+                "premium_discount": {"zone": "DISCOUNT"},
+                "fair_value_gaps": {"inverse_fvgs": []},
+            },
+        )
+        analyzed = backtester.calculate_indicators(df)
+        timeline = backtester._build_signal_timeline(
+            analyzed, BacktestConfig(smc_filter_mode="avoid_conflicts")
+        )
+        assert timeline[-1]["signal"] == "BUY"
+        assert timeline[-1]["smc_filter"]["blocked"] is False
+
+    def test_smc_filter_only_receives_history_available_at_each_bar(self, monkeypatch):
+        df = make_ohlcv_df(n=12)
+        seen_lengths = []
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda *a, **k: {
+                "signal": "BUY", "strength": 80, "bias": "BULLISH",
+                "reasons": [], "conflicts": [], "consensus": {},
+            },
+        )
+        def fake_smc(history):
+            seen_lengths.append(len(history))
+            return {
+                "premium_discount": {"zone": "DISCOUNT"},
+                "fair_value_gaps": {"inverse_fvgs": []},
+            }
+        monkeypatch.setattr(backtester, "analyze_smart_money_concepts", fake_smc)
+        analyzed = backtester.calculate_indicators(df)
+        timeline = backtester._build_signal_timeline(
+            analyzed, BacktestConfig(smc_filter_mode="avoid_conflicts")
+        )
+        assert seen_lengths == list(range(3, len(df) + 1))
+        assert len(timeline) == len(df)
+
+    def test_default_backtest_does_not_apply_smc_filter(self, monkeypatch):
+        df = make_ohlcv_df(n=12)
+        monkeypatch.setattr(
+            backtester,
+            "generate_signal",
+            lambda *a, **k: {
+                "signal": "BUY", "strength": 80, "bias": "BULLISH",
+                "reasons": [], "conflicts": [], "consensus": {},
+            },
+        )
+        def fail_if_called(_history):
+            raise AssertionError("SMC filter should be off by default")
+        monkeypatch.setattr(backtester, "analyze_smart_money_concepts", fail_if_called)
+        analyzed = backtester.calculate_indicators(df)
+        timeline = backtester._build_signal_timeline(analyzed, BacktestConfig())
+        assert timeline[-1]["signal"] == "BUY"
+        assert timeline[-1]["smc_filter"]["mode"] == "off"
