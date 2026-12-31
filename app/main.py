@@ -522,7 +522,11 @@ def render_report(report: dict, selected_mode: str) -> None:
         rr1, rr2 = st.columns(2)
         rr1.metric("Reward / risk 1", f'{signal_view["risk_reward_1"]:.2f}R' if signal_view["risk_reward_1"] is not None else "N/A")
         rr2.metric("Reward / risk 2", f'{signal_view["risk_reward_2"]:.2f}R' if signal_view["risk_reward_2"] is not None else "N/A")
-        st.caption("Entry reference is based on the latest analyzed candle close. These are hypothetical levels, not executable orders or personalized instructions.")
+        if signal_view.get("entry_zone_low") is not None and signal_view.get("entry_zone_high") is not None:
+            st.caption(f"Entry zone: {signal_view[\"entry_zone_source\"] or \"SMC zone\"} · {_fmt_price(signal_view[\"entry_zone_low\"])}–{_fmt_price(signal_view[\"entry_zone_high\"])} · {signal_view[\"entry_type\"]}")
+        else:
+            st.caption(f"Entry reference: {signal_view.get(\"entry_type\", \"LATEST_CLOSE_REFERENCE\")}. No nearby supportive SMC retest zone qualified.")
+        st.caption("These are hypothetical levels, not executable orders or personalized instructions.")
         for note in signal_view["plan_notes"]:
             st.write(f"- {note}")
     elif signal_name in {"BUY", "SELL"}:
