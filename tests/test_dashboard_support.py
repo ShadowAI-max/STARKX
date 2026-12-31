@@ -4,6 +4,7 @@ from app.dashboard_support import (
     format_age_seconds,
     freshness_label,
     normalize_report_for_display,
+    build_signal_display_payload,
     make_refresh_state_key,
     default_refresh_state,
     can_start_refresh,
@@ -104,3 +105,67 @@ def test_classify_refresh_error_and_mark_stale():
 def test_age_seconds_from_iso():
     age = age_seconds_from_iso("2026-01-01T00:00:00+00:00", now=__import__("datetime").datetime(2026,1,1,0,1,0,tzinfo=__import__("datetime").timezone.utc))
     assert age == 60.0
+
+
+def test_signal_display_payload_exposes_only_valid_directional_plan():
+    report = {
+        "status": "OK",
+        "market_data_status": {"is_stale": False},
+        "signal": {
+            "signal": "BUY", "strength": 78,
+            "reasons": ["Bullish structure", "Timeframes aligned"],
+            "conflicts": [], "risk_warnings": ["Research only"],
+        },
+        "confidence": {"score": 82, "label": "HIGH"},
+        "trade_plan": {
+            "status": "OK", "entry_price": 2000.0, "stop_loss": 1990.0,
+            "take_profit": 2015.0, "take_profit_2": 2020.0,
+            "risk_reward_1": 1.5, "risk_reward_2": 2.0,
+            "notes": ["Hypothetical levels"],
+        },
+    }
+    payload = build_signal_display_payload(report)
+    assert payload["signal"] == "BUY"
+    assert payload["plan_available"] is True
+    assert payload["entry_price"] == 2000.0
+    assert payload["stop_loss"] == 1990.0
+    assert payload["take_profit"] == 2015.0
+    assert payload["strength"] == 78
+    assert payload["confidence_score"] == 82
+
+
+def test_signal_display_payload_blocks_stale_directional_signal_and_levels():
+    report = {
+        "status": "DATA_UNAVAILABLE",
+        "market_data_status": {"is_stale": True},
+        "signal": {"signal": "SELL", "strength": 91, "reasons": ["Old signal"]},
+        "confidence": {"score": 90, "label": "HIGH"},
+        "trade_plan": {
+            "status": "OK", "entry_price": 2000.0, "stop_loss": 2010.0,
+            "take_profit": 1985.0,
+        },
+    }
+    payload = build_signal_display_payload(report)
+    assert payload["signal"] == "WAIT"
+    assert payload["blocked"] is True
+    assert payload["plan_available"] is False
+    assert payload["entry_price"] is None
+    assert payload["stop_loss"] is None
+    assert payload["confidence_score"] == 90
+    assert "stale" in payload["reasons"][0].lower()
+
+
+def test_signal_display_payload_rejects_misordered_or_nonfinite_plan():
+    report = {
+        "status": "OK",
+        "signal": {"signal": "BUY", "strength": 60},
+        "confidence": {"score": 55, "label": "MEDIUM"},
+        "trade_plan": {
+            "status": "OK", "entry_price": 2000.0, "stop_loss": 2005.0,
+            "take_profit": float("nan"),
+        },
+    }
+    payload = build_signal_display_payload(report)
+    assert payload["signal"] == "BUY"
+    assert payload["plan_available"] is False
+    assert payload["entry_price"] is None
