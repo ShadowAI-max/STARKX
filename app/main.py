@@ -25,6 +25,7 @@ from app.dashboard_support import (
     freshness_label,
     signal_badge,
     normalize_report_for_display,
+    build_signal_display_payload,
     make_refresh_state_key,
     default_refresh_state,
     utc_now_iso,
@@ -449,9 +450,56 @@ def render_report(report: dict, selected_mode: str) -> None:
         unsafe_allow_html=True,
     )
 
+    signal_view = build_signal_display_payload(report)
+    st.markdown("### STARKX Signal")
+    signal_name = signal_view["signal"]
+    if signal_view["blocked"]:
+        st.warning("DATA UNAVAILABLE — directional signals are blocked until valid, fresh data is available.")
+    elif signal_name == "BUY":
+        st.success("BUY analysis signal — review the evidence and hypothetical levels below.")
+    elif signal_name == "SELL":
+        st.error("SELL analysis signal — review the evidence and hypothetical levels below.")
+    else:
+        st.info("WAIT — the current evidence does not justify a directional signal.")
+
+    sig1, sig2, sig3 = st.columns(3)
+    sig1.metric("Signal", signal_name)
+    sig2.metric("Signal strength", f'{signal_view["strength"]:.0f}/100' if signal_view["strength"] is not None else "N/A")
+    score_text = f'{signal_view["confidence_score"]:.0f}/100 · {signal_view["confidence_label"]}' if signal_view["confidence_score"] is not None else signal_view["confidence_label"]
+    sig3.metric("Confluence score", score_text)
+    st.caption("Scores are heuristic confluence measures, not win probabilities or guarantees.")
+
+    if signal_view["plan_available"]:
+        st.markdown("#### Hypothetical trade plan (research only)")
+        p1, p2, p3, p4 = st.columns(4)
+        p1.metric("Entry reference", _fmt_price(signal_view["entry_price"]))
+        p2.metric("Stop loss", _fmt_price(signal_view["stop_loss"]))
+        p3.metric("Take profit 1", _fmt_price(signal_view["take_profit"]))
+        p4.metric("Take profit 2", _fmt_price(signal_view["take_profit_2"]))
+        rr1, rr2 = st.columns(2)
+        rr1.metric("Reward / risk 1", f'{signal_view["risk_reward_1"]:.2f}R' if signal_view["risk_reward_1"] is not None else "N/A")
+        rr2.metric("Reward / risk 2", f'{signal_view["risk_reward_2"]:.2f}R' if signal_view["risk_reward_2"] is not None else "N/A")
+        st.caption("Entry reference is based on the latest analyzed candle close. These are hypothetical levels, not executable orders or personalized instructions.")
+        for note in signal_view["plan_notes"]:
+            st.write(f"- {note}")
+    elif signal_name in {"BUY", "SELL"}:
+        st.warning("A directional analysis exists, but its hypothetical price plan is incomplete or invalid. No levels are displayed.")
+
+    with st.expander("Why STARKX produced this result", expanded=True):
+        for reason in signal_view["reasons"]:
+            st.write(f"- {reason}")
+        if signal_view["conflicts"]:
+            st.markdown("**Conflicting evidence**")
+            for item in signal_view["conflicts"]:
+                st.write(f"- {item}")
+        if signal_view["risk_warnings"]:
+            st.markdown("**Risk and data warnings**")
+            for item in signal_view["risk_warnings"]:
+                st.write(f"- {item}")
+
     st.caption(
-        "This dashboard presents market observations for learning. "
-        "It does not generate entries, stop-losses, profit targets, or trade instructions."
+        "STARKX reports technical-analysis observations for research. No order execution is enabled; "
+        "no signal guarantees a profitable outcome."
     )
 
     left, right = st.columns(2)
