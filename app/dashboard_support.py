@@ -288,17 +288,33 @@ def build_signal_display_payload(report: Dict[str, Any]) -> Dict[str, Any]:
 
     strength = finite_number(signal_data.get("strength"))
     confidence_score = finite_number(confidence.get("score"))
+    if strength is not None and not 0 <= strength <= 100:
+        strength = None
+    if confidence_score is not None and not 0 <= confidence_score <= 100:
+        confidence_score = None
+    if blocked:
+        strength = None
+        confidence_score = None
+
     entry = finite_number(plan.get("entry_price"))
     stop = finite_number(plan.get("stop_loss"))
     target = finite_number(plan.get("take_profit"))
     target_2 = finite_number(plan.get("take_profit_2"))
     risk_reward_1 = finite_number(plan.get("risk_reward_1"))
     risk_reward_2 = finite_number(plan.get("risk_reward_2"))
+    prices_positive = all(value is None or value > 0 for value in (entry, stop, target, target_2))
+    targets_ordered = (
+        target_2 is None
+        or (signal == "BUY" and target is not None and target_2 > target)
+        or (signal == "SELL" and target is not None and target_2 < target)
+    )
+    rewards_valid = all(value is None or value > 0 for value in (risk_reward_1, risk_reward_2))
 
     ordered_plan = (
         plan.get("status") == "OK"
         and signal in {"BUY", "SELL"}
         and entry is not None and stop is not None and target is not None
+        and prices_positive and targets_ordered and rewards_valid
         and ((signal == "BUY" and stop < entry < target)
              or (signal == "SELL" and stop > entry > target))
     )
