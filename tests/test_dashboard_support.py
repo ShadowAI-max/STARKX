@@ -86,7 +86,7 @@ def test_classify_refresh_error_and_mark_stale():
         "live_price": 2000.0,
         "market_data_status": {"is_stale": False},
         "signal": {"signal": "BUY", "snapshot": {"close": 2000.0}},
-        "trade_plan": {"status": "OK", "entry_price": 2000.0, "stop_loss": 1990.0, "take_profit": 2020.0},
+        "trade_plan": {"status": "OK", "entry_price": 2000.0, "entry_zone_low": 1999.0, "entry_zone_high": 2001.0, "entry_zone_source": "Fair Value Gap", "entry_type": "FVG_RETEST_REFERENCE", "stop_loss": 1990.0, "take_profit": 2020.0},
         "confidence": {"score": 80},
         "warnings": [],
     }, "old")
@@ -128,6 +128,9 @@ def test_signal_display_payload_exposes_only_valid_directional_plan():
     assert payload["signal"] == "BUY"
     assert payload["plan_available"] is True
     assert payload["entry_price"] == 2000.0
+    assert payload["entry_zone_low"] == 1999.0
+    assert payload["entry_zone_high"] == 2001.0
+    assert payload["entry_zone_source"] == "Fair Value Gap"
     assert payload["stop_loss"] == 1990.0
     assert payload["take_profit"] == 2015.0
     assert payload["strength"] == 78
