@@ -431,6 +431,48 @@ def render_report(report: dict, selected_mode: str) -> None:
     else:
         st.info("Advanced market-structure analysis is not available.")
 
+    # Smart Money Concepts are descriptive OHLCV heuristics, not proof of intent.
+    smc = report.get("smart_money_concepts") or {}
+    if smc:
+        st.markdown("### Smart Money Concepts")
+        st.caption("FVG, inverse FVG, order-block and range-location observations. These are heuristic zones, not verified institutional orders.")
+        fvg = smc.get("fair_value_gaps") or {}
+        ob = smc.get("order_blocks") or {}
+        pd_zone = smc.get("premium_discount") or {}
+        z1, z2, z3 = st.columns(3)
+        z1.metric("Range location", pd_zone.get("zone", "N/A"))
+        z2.metric("Equilibrium", _fmt_price(pd_zone.get("equilibrium")))
+        z3.metric("Range position", f'{pd_zone.get("range_position_percent"):.1f}%' if isinstance(pd_zone.get("range_position_percent"), (int, float)) else "N/A")
+
+        fvg_left, fvg_right = st.columns(2)
+        with fvg_left:
+            st.markdown("#### Fair Value Gaps")
+            gap_items = (fvg.get("bullish_gaps") or [])[-3:] + (fvg.get("bearish_gaps") or [])[-3:]
+            if gap_items:
+                for item in sorted(gap_items, key=lambda row: row.get("formed_bar", -1), reverse=True):
+                    st.write(f"- {item.get('direction')} · {_fmt_price(item.get('lower'))}–{_fmt_price(item.get('upper'))} · {item.get('status')}")
+            else:
+                st.write("No qualifying three-candle gaps detected.")
+            inversions = (fvg.get("inverse_fvgs") or [])[-3:]
+            if inversions:
+                st.markdown("**Inverse FVG observations**")
+                for item in inversions:
+                    st.write(f"- {item.get('inversion')} · {_fmt_price(item.get('lower'))}–{_fmt_price(item.get('upper'))}")
+
+        with fvg_right:
+            st.markdown("#### Order Blocks")
+            blocks = (ob.get("bullish_order_blocks") or [])[-3:] + (ob.get("bearish_order_blocks") or [])[-3:]
+            if blocks:
+                for item in sorted(blocks, key=lambda row: row.get("displacement_at", ""), reverse=True):
+                    st.write(f"- {item.get('direction')} · {_fmt_price(item.get('lower'))}–{_fmt_price(item.get('upper'))} · {item.get('status')}")
+            else:
+                st.write("No qualifying displacement/order-block pattern detected.")
+
+        for warning in (fvg.get("warnings") or []) + (ob.get("warnings") or []) + (pd_zone.get("warnings") or []):
+            st.caption(f"SMC limitation: {warning}")
+    else:
+        st.info("Smart Money Concepts analysis is not available.")
+
     if status != "OK":
         st.error("Analysis unavailable or blocked for safety. Showing actual state (no fabricated data, no stale fresh signal).")
         for err in report.get("errors", []):
