@@ -60,7 +60,7 @@ def test_order_block_requires_displacement_and_opposing_candle():
 
 def test_premium_discount_classifies_recent_range():
     rows = [[100, 101, 99, 100] for _ in range(10)]
-    rows[-1] = [101, 103, 100, 101]
+    rows[-1] = [101, 103, 100, 100.5]
     result = calculate_premium_discount(make_df(rows), lookback=10)
     assert result["status"] == "ANALYZED"
     assert result["zone"] == "DISCOUNT"
