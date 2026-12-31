@@ -234,3 +234,36 @@ def test_opposing_inverse_fvg_reduces_confidence_without_changing_signal():
     )
     assert adjusted["score"] < compute_confidence(signal, {"trend": "BULLISH"}, {})["score"]
     assert any("inverse fvg is bearish" in reason.lower() for reason in adjusted["reasons"])
+
+
+
+def test_fvg_and_order_block_confluence_adjust_score_but_do_not_change_signal():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    structure = {"trend": "BULLISH"}
+    base = compute_confidence(signal, structure, {})
+    adjusted = compute_confidence(
+        signal,
+        structure,
+        {},
+        smart_money={
+            "premium_discount": {"zone": "EQUILIBRIUM"},
+            "fair_value_gaps": {
+                "bullish_gaps": [{"direction": "BULLISH", "status": "OPEN", "formed_bar": 25}],
+                "bearish_gaps": [],
+                "inverse_fvgs": [],
+            },
+            "order_blocks": {
+                "bullish_order_blocks": [{"direction": "BULLISH", "status": "UNMITIGATED"}],
+                "bearish_order_blocks": [],
+            },
+        },
+    )
+    assert adjusted["score"] == base["score"] + 4
+    assert signal["signal"] == "BUY"
+    assert any("fvg supports" in reason.lower() for reason in adjusted["reasons"])
+    assert any("order-block candidate supports" in reason.lower() for reason in adjusted["reasons"])
