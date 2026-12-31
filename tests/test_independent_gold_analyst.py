@@ -290,3 +290,51 @@ def test_directional_liquidity_sweep_adds_small_confluence_adjustment():
     )
     assert adjusted["score"] == base["score"] + 3
     assert any("downside liquidity sweep" in reason.lower() for reason in adjusted["reasons"])
+
+
+
+def test_buy_trade_plan_prefers_nearby_bullish_fvg_retest_zone():
+    df = TestIndependentTradePlan()._make_analyzed()
+    close = float(df.iloc[-1]["close"])
+    atr = float(df.iloc[-1]["ATR_14"])
+    zone_high = close - max(0.5, atr * 0.25)
+    zone_low = zone_high - 0.5
+    plan = calculate_trade_plan(
+        {"signal": "BUY", "snapshot": {"close": close, "atr_14": atr}},
+        df,
+        "XAUUSD",
+        smart_money={
+            "fair_value_gaps": {
+                "bullish_gaps": [{
+                    "direction": "BULLISH", "status": "OPEN",
+                    "lower": zone_low, "upper": zone_high, "formed_bar": 250,
+                }],
+                "bearish_gaps": [],
+            },
+            "order_blocks": {"bullish_order_blocks": [], "bearish_order_blocks": []},
+        },
+    )
+    assert plan["entry_type"] == "FVG_RETEST_REFERENCE"
+    assert plan["entry_zone_low"] == zone_low
+    assert plan["entry_zone_high"] == zone_high
+    assert plan["entry_zone_low"] <= plan["entry_price"] <= plan["entry_zone_high"]
+    assert plan["stop_loss"] < plan["entry_price"] < plan["take_profit"]
+
+
+def test_trade_plan_falls_back_to_latest_close_when_no_nearby_smc_zone():
+    df = TestIndependentTradePlan()._make_analyzed()
+    close = float(df.iloc[-1]["close"])
+    atr = float(df.iloc[-1]["ATR_14"])
+    plan = calculate_trade_plan(
+        {"signal": "BUY", "snapshot": {"close": close, "atr_14": atr}},
+        df,
+        "XAUUSD",
+        smart_money={
+            "fair_value_gaps": {"bullish_gaps": [], "bearish_gaps": []},
+            "order_blocks": {"bullish_order_blocks": [], "bearish_order_blocks": []},
+        },
+    )
+    assert plan["entry_type"] == "LATEST_CLOSE_REFERENCE"
+    assert plan["entry_price"] == close
+    assert plan["entry_zone_low"] is None
+    assert plan["entry_zone_high"] is None
