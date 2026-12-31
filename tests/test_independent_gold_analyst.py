@@ -126,6 +126,10 @@ class TestIndependentGoldAnalyst:
         assert report["evidence"]["signal_reasons"]
         assert "support_resistance" in report
         assert "consensus" in report
+        assert "smart_money_concepts" in report
+        assert report["smart_money_concepts"]["fair_value_gaps"]["status"] == "ANALYZED"
+        assert report["smart_money_concepts"]["order_blocks"]["status"] == "ANALYZED"
+        assert report["smart_money_concepts"]["premium_discount"]["status"] == "ANALYZED"
         assert "notes" in report
         assert any("no orders" in n.lower() for n in report["notes"])
         assert any("historical backtest" in n.lower() for n in report["notes"])
@@ -185,3 +189,48 @@ class TestIndependentGoldAnalyst:
         assert sig.get("snapshot", {}).get("close") is not None
         # evidence present
         assert report["evidence"]["indicator_snapshot"]["close"] is not None
+
+
+
+def test_smart_money_location_adds_only_small_explainable_confluence_adjustment():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    structure = {"trend": "BULLISH"}
+    base = compute_confidence(signal, structure, {})
+    adjusted = compute_confidence(
+        signal,
+        structure,
+        {},
+        smart_money={
+            "premium_discount": {"zone": "DISCOUNT"},
+            "fair_value_gaps": {"inverse_fvgs": []},
+        },
+    )
+    assert adjusted["score"] == base["score"] + 3
+    assert any("discount" in reason.lower() for reason in adjusted["reasons"])
+
+
+def test_opposing_inverse_fvg_reduces_confidence_without_changing_signal():
+    signal = {
+        "signal": "BUY",
+        "strength": 60,
+        "conflicts": [],
+        "consensus": {"status": "OK", "agreement_percent": 80.0},
+    }
+    adjusted = compute_confidence(
+        signal,
+        {"trend": "BULLISH"},
+        {},
+        smart_money={
+            "premium_discount": {"zone": "EQUILIBRIUM"},
+            "fair_value_gaps": {
+                "inverse_fvgs": [{"inversion": "INVERTED_BEARISH", "formed_bar": 20}]
+            },
+        },
+    )
+    assert adjusted["score"] < compute_confidence(signal, {"trend": "BULLISH"}, {})["score"]
+    assert any("inverse fvg is bearish" in reason.lower() for reason in adjusted["reasons"])
